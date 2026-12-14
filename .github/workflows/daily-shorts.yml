@@ -91,6 +91,17 @@ jobs:
         run: |
           python orchestrate.py --mode prepare
 
+      - name: Reset sheet row to Pending if prepare fails or is cancelled
+        if: failure() || cancelled()
+        env:
+          PYTHONUNBUFFERED: "1"
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'true' || 'false' }}
+          SHORTS_SHEET_ID: ${{ secrets.SHORTS_SHEET_ID || vars.SHORTS_SHEET_ID }}
+          SHORTS_SHEET_TAB: ${{ vars.SHORTS_SHEET_TAB || secrets.SHORTS_SHEET_TAB || 'Shorts Topics' }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          python orchestrate.py --mode mark-pending
+
       - name: Upload prepared script and voiceover artifacts
         uses: actions/upload-artifact@v4
         with:

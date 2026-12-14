@@ -151,7 +151,7 @@ def _synth_beat_with_fallback(
     for voice in VOICE_CHAIN:
         for attempt in range(1, 3):
             try:
-                boundaries = asyncio.run(_synth_beat_async(text, voice, out_mp3))
+                boundaries = asyncio.run(asyncio.wait_for(_synth_beat_async(text, voice, out_mp3), timeout=30.0))
                 return voice, boundaries
             except Exception as exc:
                 last_err = exc

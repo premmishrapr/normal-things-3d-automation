@@ -8,6 +8,8 @@ data/script.json.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
+import inspect
 import json
 import os
 import re
@@ -25,7 +27,9 @@ MODEL_FALLBACK_CHAIN = [
     "gemini-3.6-flash",
     "gemini-3.5-flash-lite",
 ]
-MAX_RETRIES_PER_MODEL = 3
+MAX_RETRIES_PER_MODEL = 2
+GEMINI_HTTP_TIMEOUT_MS = 45_000
+GEMINI_ATTEMPT_DEADLINE_SEC = 55.0
 
 ALLOWED_CAMERA_SHOTS = (
     "interior_hallway",
@@ -373,8 +377,10 @@ def _redact_secrets(text: str, api_key: str = "") -> str:
 
 
 def _should_fallback_immediately(exc: Exception) -> bool:
+    if isinstance(exc, (TimeoutError, FutureTimeoutError)):
+        return True
     code = getattr(exc, "code", None)
-    if code in (400, 403, 404, 429):
+    if code in (400, 403, 404, 429, 503, 504):
         return True
     msg = str(exc).lower()
     markers = (
@@ -383,13 +389,65 @@ def _should_fallback_immediately(exc: Exception) -> bool:
         "not_found",
         "is not supported",
         "429",
+        "503",
+        "504",
         "quota",
         "resource_exhausted",
         "rate limit",
         "ratelimit",
         "permission_denied",
+        "timed out",
+        "timeout",
+        "overloaded",
+        "unavailable",
     )
     return any(marker in msg for marker in markers)
+
+
+def _create_genai_client(api_key: str) -> Any:
+    """Create Gemini client with explicit 45s HTTP timeout & single-attempt SDK mode."""
+    client_cls = genai.Client
+    try:
+        params = inspect.signature(client_cls.__init__).parameters
+        if "http_options" in params:
+            http_opts = types.HttpOptions(
+                timeout=GEMINI_HTTP_TIMEOUT_MS,
+                retry_options=types.HttpRetryOptions(attempts=1),
+            )
+            return client_cls(api_key=api_key, http_options=http_opts)
+    except Exception:
+        pass
+    return client_cls(api_key=api_key)
+
+
+def _call_model_with_deadline(
+    client: Any,
+    model_name: str,
+    prompt: str,
+    deadline_sec: float = GEMINI_ATTEMPT_DEADLINE_SEC,
+) -> Any:
+    """Execute generate_content bounded by a hard wall-clock deadline so prepare never hangs."""
+    def _invoke() -> Any:
+        return client.models.generate_content(
+            model=model_name,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                temperature=0.8,
+            ),
+        )
+
+    pool = ThreadPoolExecutor(max_workers=1)
+    fut = pool.submit(_invoke)
+    try:
+        return fut.result(timeout=deadline_sec)
+    except FutureTimeoutError:
+        fut.cancel()
+        raise TimeoutError(
+            f"Gemini model '{model_name}' exceeded {deadline_sec:.0f}s request deadline"
+        ) from None
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
 
 
 def generate_script(
@@ -400,25 +458,24 @@ def generate_script(
     if not api_key:
         raise RuntimeError("GEMINI_API_KEY environment variable is required.")
 
-    client = genai.Client(api_key=api_key)
+    client = _create_genai_client(api_key)
     prompt = _build_prompt(topic_data)
     last_error: Exception | None = None
 
     for idx, model_name in enumerate(MODEL_FALLBACK_CHAIN):
         next_model = MODEL_FALLBACK_CHAIN[idx + 1] if idx + 1 < len(MODEL_FALLBACK_CHAIN) else None
         for attempt in range(1, MAX_RETRIES_PER_MODEL + 1):
+            t_req = time.monotonic()
             try:
                 print(
                     f"[script] Calling {model_name} (attempt {attempt}/{MAX_RETRIES_PER_MODEL})...",
                     flush=True,
                 )
-                resp = client.models.generate_content(
-                    model=model_name,
-                    contents=prompt,
-                    config=types.GenerateContentConfig(
-                        response_mime_type="application/json",
-                        temperature=0.8,
-                    ),
+                resp = _call_model_with_deadline(
+                    client,
+                    model_name,
+                    prompt,
+                    deadline_sec=GEMINI_ATTEMPT_DEADLINE_SEC,
                 )
                 raw = _strip_json_fences(resp.text or "")
                 parsed = json.loads(raw)
@@ -429,26 +486,30 @@ def generate_script(
                 with open(output_path, "w", encoding="utf-8") as f:
                     json.dump(validated, f, indent=2)
 
+                elapsed = time.monotonic() - t_req
                 print(
                     f"[script] Generated {len(validated['beats'])} beats "
-                    f"({validated['total_words']} words) using {model_name}. Title: {validated['youtube_title']}",
+                    f"({validated['total_words']} words) using {model_name} in {elapsed:.1f}s. "
+                    f"Title: {validated['youtube_title']}",
                     flush=True,
                 )
                 return validated
             except Exception as exc:
+                elapsed = time.monotonic() - t_req
                 safe_exc_msg = _redact_secrets(str(exc), api_key)
                 last_error = RuntimeError(safe_exc_msg)
                 code = getattr(exc, "code", None)
                 if _should_fallback_immediately(exc):
                     target_msg = f"falling back to '{next_model}'" if next_model else "no fallback models remaining"
                     print(
-                        f"[script] Model '{model_name}' unavailable/quota error "
-                        f"(code={code}): {safe_exc_msg} -> {target_msg}",
+                        f"[script] Model '{model_name}' unavailable/quota/timeout error "
+                        f"after {elapsed:.1f}s (code={code}): {safe_exc_msg} -> {target_msg}",
                         flush=True,
                     )
                     break
                 print(
-                    f"[script] {model_name} attempt {attempt}/{MAX_RETRIES_PER_MODEL} failed: {safe_exc_msg}",
+                    f"[script] {model_name} attempt {attempt}/{MAX_RETRIES_PER_MODEL} failed "
+                    f"in {elapsed:.1f}s: {safe_exc_msg}",
                     flush=True,
                 )
                 if attempt < MAX_RETRIES_PER_MODEL:

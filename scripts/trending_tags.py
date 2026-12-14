@@ -9,8 +9,10 @@ Combines:
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import re
+import time
 import urllib.parse
 import urllib.request
 from typing import Any
@@ -107,33 +109,49 @@ def _clean_tag_phrase(raw: str) -> str:
 
 def fetch_youtube_suggest_phrases(
     seeds: tuple[str, ...] = SUGGEST_SEEDS,
-    timeout: float = 3.0,
+    timeout: float = 1.8,
 ) -> list[str]:
-    """Fetch public YouTube search autocomplete phrases safely (never raises)."""
-    found: list[str] = []
-    seen: set[str] = set()
-    for seed in seeds:
+    """Fetch public YouTube search autocomplete phrases safely in parallel (never raises)."""
+    def _fetch_one(seed: str) -> list[str]:
+        out_one: list[str] = []
         try:
             q = urllib.parse.quote(seed)
             url = f"https://suggestqueries.google.com/complete/search?client=youtube&ds=yt&q={q}"
             req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 raw = resp.read().decode("utf-8", errors="ignore")
-            # JSONP response looks like window.google.ac.h([...])
             m = re.search(r"(\[.*\])", raw)
             if not m:
-                continue
+                return out_one
             data = json.loads(m.group(1))
             suggestions = data[1] if isinstance(data, list) and len(data) > 1 else []
             for item in suggestions:
                 phrase = item[0] if isinstance(item, list) and item else item
                 cleaned = _clean_tag_phrase(str(phrase))
                 words = set(cleaned.lower().split())
-                if cleaned and cleaned.lower() not in seen and (words & ALLOWED_TREND_WORDS):
-                    seen.add(cleaned.lower())
-                    found.append(cleaned)
+                if cleaned and (words & ALLOWED_TREND_WORDS):
+                    out_one.append(cleaned)
         except Exception:
-            continue
+            pass
+        return out_one
+
+    found: list[str] = []
+    seen: set[str] = set()
+    deadline = time.monotonic() + timeout + 0.3
+    pool = ThreadPoolExecutor(max_workers=max(1, min(4, len(seeds))))
+    try:
+        futures = [pool.submit(_fetch_one, s) for s in seeds]
+        for fut in futures:
+            rem = max(0.05, deadline - time.monotonic())
+            try:
+                for cleaned in fut.result(timeout=rem):
+                    if cleaned.lower() not in seen:
+                        seen.add(cleaned.lower())
+                        found.append(cleaned)
+            except Exception:
+                continue
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
     return found[:12]
 
 

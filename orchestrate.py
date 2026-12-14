@@ -12,6 +12,7 @@ Modes:
                       upscale 1080x1920, mix audio + captions, upload to YouTube, and
                       update Google Sheet status.
   --mode mark-failed  Mark Failed on genuine failure or reset Pending on dry-run/cancel.
+  --mode mark-pending Reset row Status back to Pending cleanly (e.g. prepare timeout/cancel).
   --mode full         Run prepare -> render all beats -> assemble sequentially.
 """
 from __future__ import annotations
@@ -754,7 +755,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Normal Things 3D YouTube Shorts pipeline orchestrator")
     ap.add_argument(
         "--mode",
-        choices=("full", "prepare", "render-chunk", "check-chunks", "assemble", "mark-failed"),
+        choices=("full", "prepare", "render-chunk", "check-chunks", "assemble", "mark-failed", "mark-pending"),
         default=os.getenv("PIPELINE_MODE", "full").strip() or "full",
     )
     ap.add_argument("--chunk-id", type=int, default=None)
@@ -800,6 +801,12 @@ def main() -> None:
                 _safe_mark_pending(tracker, selection)
             else:
                 _safe_mark_failed(tracker, selection)
+        elif args.mode == "mark-pending":
+            import sheets_client
+
+            tracker = sheets_client.SheetsClient(dry_run=dry_run)
+            selection = _load_saved_selection()
+            _safe_mark_pending(tracker, selection)
         else:
             selection, _ = step_prepare(dry_run)
             step_render_chunk(
