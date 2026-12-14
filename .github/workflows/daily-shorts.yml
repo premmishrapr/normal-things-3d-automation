@@ -3,11 +3,11 @@ name: Normal Things 3D - Daily Shorts Pipeline
 
 on:
   schedule:
-    # Trigger 35 min before peak hours (accounting for ~25-30 min render/assembly time)
-    # Slot 1: 13:25 UTC -> uploads right at 14:00 UTC (9:00 AM EST / 7:30 PM IST) peak
-    - cron: "25 13 * * *"
-    # Slot 2: 21:25 UTC -> uploads right at 22:00 UTC (5:00 PM EST) US prime peak (8h gap)
-    - cron: "25 21 * * *"
+    # US-based channel schedule: triggered 35 min early so 25-30m render lands right at US peak hours
+    # Slot 1 (US Midday/Lunch): 16:25 UTC -> uploads ~16:55 UTC (11:55 AM EST / 8:55 AM PST | 12:55 PM EDT / 9:55 AM PDT)
+    - cron: "25 16 * * *"
+    # Slot 2 (US Prime Evening): 23:25 UTC -> uploads ~23:55 UTC (6:55 PM EST / 3:55 PM PST | 7:55 PM EDT / 4:55 PM PDT, 7h gap)
+    - cron: "25 23 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -81,7 +81,7 @@ jobs:
         id: prep
         env:
           PYTHONUNBUFFERED: "1"
-          RUN_SLOT: ${{ github.event.schedule == '25 13 * * *' && 'slot1_0900est' || 'slot2_1700est' }}
+          RUN_SLOT: ${{ github.event.schedule == '25 16 * * *' && 'slot1_us_midday' || 'slot2_us_evening' }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'true' || 'false' }}
           TOPIC_OVERRIDE: ${{ inputs.topic_override || '' }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}

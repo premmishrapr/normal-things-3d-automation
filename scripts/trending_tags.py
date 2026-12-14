@@ -139,7 +139,7 @@ def fetch_youtube_suggest_phrases(
 
 def fetch_youtube_chart_trends(
     youtube_client: Any = None,
-    regions: tuple[str, ...] = ("US", "IN"),
+    regions: tuple[str, ...] = ("US",),
     categories: tuple[str, ...] = ("23", "1"),
 ) -> dict[str, list[str]]:
     """Query YouTube mostPopular charts for safe high-velocity comedy/animation tags & hashtags."""

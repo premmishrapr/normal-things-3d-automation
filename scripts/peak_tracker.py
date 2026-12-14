@@ -13,24 +13,28 @@ import os
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-# Target baseline peak hours in UTC paired with -35m pre-shifted GitHub cron windows:
-# - Slot 1: 14:00 UTC (9:00 AM EST / 7:30 PM IST) -> cron at 25 13 * * * (13:25 UTC)
-# - Slot 2: 22:00 UTC (5:00 PM EST)               -> cron at 25 21 * * * (21:25 UTC)
+# Target US-wide baseline peak hours in UTC paired with -35m pre-shifted GitHub cron windows:
+# - Slot 1 (US Midday/Lunch): 17:00 UTC (12:00 PM EST / 9:00 AM PST | 1:00 PM EDT / 10:00 AM PDT) -> cron 25 16 * * *
+# - Slot 2 (US Prime Evening): 00:00 UTC (7:00 PM EST / 4:00 PM PST  | 8:00 PM EDT / 5:00 PM PDT)  -> cron 25 23 * * *
 SLOT_CONFIG: dict[str, dict[str, Any]] = {
-    "slot1_0900est": {
-        "baseline_utc_hour": 14,
-        "candidate_hours": (13, 14, 15, 16, 17),
-        "current_cron_hour": 13,
+    "slot1_us_midday": {
+        "baseline_utc_hour": 17,
+        "candidate_hours": (16, 17, 18, 19),
+        "current_cron_hour": 16,
         "current_cron_minute": 25,
     },
-    "slot2_1700est": {
-        "baseline_utc_hour": 22,
-        "candidate_hours": (21, 22, 23, 0, 1),
-        "current_cron_hour": 21,
+    "slot2_us_evening": {
+        "baseline_utc_hour": 0,
+        "candidate_hours": (22, 23, 0, 1, 2),
+        "current_cron_hour": 23,
         "current_cron_minute": 25,
     },
 }
-DEFAULT_SLOT = "slot2_1700est"
+SLOT_ALIASES: dict[str, str] = {
+    "slot1_0900est": "slot1_us_midday",
+    "slot2_1700est": "slot2_us_evening",
+}
+DEFAULT_SLOT = "slot2_us_evening"
 PEAK_REPORT_JSON = os.path.join("data", "peak_report.json")
 PEAK_SHEET_TAB = "Peak Tracker"
 IMPROVEMENT_THRESHOLD = 1.15  # Candidate hour must beat baseline by >= 15% with >= 2 samples
@@ -47,12 +51,10 @@ def _parse_yt_iso(ts: str) -> datetime | None:
         return None
 
 
-def _utc_to_ist_label(utc_hour: int) -> str:
-    total_min = ((utc_hour % 24) * 60) + 330  # +05:30
-    ist_h = (total_min // 60) % 24
-    ist_m = total_min % 60
+def _utc_to_us_label(utc_hour: int) -> str:
     est_h = (utc_hour - 5) % 24
-    return f"{utc_hour:02d}:00 UTC ({est_h:02d}:00 EST / {ist_h:02d}:{ist_m:02d} IST)"
+    pst_h = (utc_hour - 8) % 24
+    return f"{utc_hour:02d}:00 UTC ({est_h:02d}:00 EST / {pst_h:02d}:00 PST)"
 
 
 def format_recommended_cron(peak_utc_hour: int, lead_minutes: int = 35) -> str:
@@ -149,7 +151,10 @@ def choose_slot_peak_hour(
     run_slot: str,
 ) -> dict[str, Any]:
     """Pick optimal peak UTC hour for the current slot without thrashing on 1-video noise."""
-    cfg = SLOT_CONFIG.get(run_slot, SLOT_CONFIG[DEFAULT_SLOT])
+    resolved_slot = SLOT_ALIASES.get(run_slot, run_slot)
+    if resolved_slot not in SLOT_CONFIG:
+        resolved_slot = DEFAULT_SLOT
+    cfg = SLOT_CONFIG[resolved_slot]
     baseline_h = int(cfg["baseline_utc_hour"])
     candidates: tuple[int, ...] = tuple(cfg["candidate_hours"])
     base_entry = hourly_stats.get(baseline_h, {})
@@ -158,7 +163,7 @@ def choose_slot_peak_hour(
 
     best_hour = baseline_h
     best_vel = base_vel
-    reason = f"Baseline peak {_utc_to_ist_label(baseline_h)} retained"
+    reason = f"Baseline peak {_utc_to_us_label(baseline_h)} retained"
 
     for h in candidates:
         st = hourly_stats.get(h)
@@ -185,10 +190,10 @@ def choose_slot_peak_hour(
     rec_cron = format_recommended_cron(best_hour, lead_minutes=35)
     current_cron = f"{cfg['current_cron_minute']} {cfg['current_cron_hour']} * * *"
     return {
-        "slot": run_slot if run_slot in SLOT_CONFIG else DEFAULT_SLOT,
+        "slot": resolved_slot,
         "baseline_utc_hour": baseline_h,
         "selected_utc_hour": best_hour,
-        "selected_label": _utc_to_ist_label(best_hour),
+        "selected_label": _utc_to_us_label(best_hour),
         "selected_velocity": round(best_vel, 2),
         "top_global_hour": top_global_hour,
         "recommended_cron": rec_cron,
