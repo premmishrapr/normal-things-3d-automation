@@ -360,14 +360,54 @@ def _is_power_caption_word(word: str) -> bool:
     return core in POWER_CAPTION_WORDS
 
 
+def _compute_beat_escalation_cost(beat_idx: int, total_beats: int, props: list[str] | None = None) -> tuple[str, str]:
+    """Return formatted dollar figure & ASS BGR color for the escalation cost HUD."""
+    tier_ladder = (
+        12,
+        180,
+        950,
+        4_500,
+        28_000,
+        145_000,
+        680_000,
+        1_950_000,
+        4_850_000,
+        9_200_000,
+        14_500_000,
+        24_000_000,
+    )
+    if total_beats <= 1:
+        val = 15
+    else:
+        frac = beat_idx / max(1, total_beats - 1)
+        pos = int(round(frac * (len(tier_ladder) - 3)))
+        val = tier_ladder[min(pos, len(tier_ladder) - 1)]
+        if beat_idx >= total_beats - 1 or (props and "concrete_dome" in props):
+            val = max(val, 4_850_000)
+
+    if val < 500:
+        color = "&H0066FF88&"  # Fresh green
+    elif val < 15_000:
+        color = "&H00FFFFFF&"  # Crisp white
+    elif val < 250_000:
+        color = "&H0000E6FF&"  # Punchy yellow
+    elif val < 2_000_000:
+        color = "&H00008CFF&"  # Vibrant orange
+    else:
+        color = "&H002626FF&"  # Red alert
+    return f"${val:,}", color
+
+
 def generate_ass_captions(
     timing_data: dict[str, Any] | list[dict[str, Any]],
     out_ass_path: str,
     width: int = 1080,
     height: int = 1920,
+    script_data: dict[str, Any] | None = None,
 ) -> int:
-    """Create bold centered 1-word white ASS captions with yellow power-word accents (zero watermark)."""
+    """Create bold centered captions + top-center Escalation Cost HUD in ASS (zero watermark)."""
     beats = timing_data["beats"] if isinstance(timing_data, dict) else timing_data
+    s_beats = (script_data or {}).get("beats", [])
     font_name = os.getenv("CAPTION_FONT", "DejaVu Sans")
     font_size = 102
     outline_px = 11
@@ -386,7 +426,9 @@ def generate_ass_captions(
         "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, "
         "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
         f"Style: Cap,{font_name},{font_size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,"
-        f"1,0,0,0,100,100,1,0,1,{outline_px},{shadow_px},2,70,70,{margin_v},1\n\n"
+        f"1,0,0,0,100,100,1,0,1,{outline_px},{shadow_px},2,70,70,{margin_v},1\n"
+        f"Style: CostHud,{font_name},46,&H00FFFFFF,&H00FFFFFF,&H00000000,&H99000000,"
+        f"1,0,0,0,100,100,1,0,1,7,2,8,40,40,145,1\n\n"
         "[Events]\n"
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     )
@@ -402,6 +444,32 @@ def generate_ass_captions(
             chunks.append((s_t, e_t, word.upper()))
 
     events: list[str] = []
+    # Top-center Project Cost Counter escalating beat-by-beat (safe clear of notches & bottom UI)
+    total_dur = (
+        float(timing_data.get("total_duration", beats[-1].get("end", 4.0) if beats else 4.0))
+        if isinstance(timing_data, dict)
+        else float(beats[-1].get("end", 4.0) if beats else 4.0)
+    )
+    for bi, beat in enumerate(beats):
+        w_list = beat.get("words", [])
+        b_start = float(beat.get("start", w_list[0][1] if w_list else 0.0))
+        if bi == 0:
+            b_start = 0.0
+        if bi + 1 < len(beats):
+            nw = beats[bi + 1].get("words", [])
+            b_end = float(beats[bi + 1].get("start", nw[0][1] if nw else total_dur))
+        else:
+            b_end = max(b_start + 0.5, total_dur)
+        if b_end <= b_start + 0.05:
+            continue
+        b_props = s_beats[bi].get("props", []) if bi < len(s_beats) and isinstance(s_beats[bi], dict) else []
+        cost_str, cost_col = _compute_beat_escalation_cost(bi, len(beats), b_props)
+        hud_tag = rf"{{\fscx114\fscy114\t(0,95,\fscx100\fscy100)}}"
+        hud_txt = rf"COST: {{\c{cost_col}}}{cost_str}"
+        events.append(
+            f"Dialogue: 1,{_ass_timestamp(b_start)},{_ass_timestamp(b_end)},CostHud,,0,0,0,,{hud_tag}{hud_txt}"
+        )
+
     for idx, (st, en, text) in enumerate(chunks):
         if idx + 1 < len(chunks):
             next_st = chunks[idx + 1][0]
@@ -511,7 +579,7 @@ def assemble_video(
     out_dir = os.path.dirname(os.path.abspath(output_path))
     os.makedirs(out_dir, exist_ok=True)
     ass_path = os.path.join(out_dir, "captions.ass")
-    cap_count = generate_ass_captions(timing, ass_path)
+    cap_count = generate_ass_captions(timing, ass_path, script_data=script)
     print(f"[assemble] Generated {cap_count} centered 1-word caption events -> {ass_path}", flush=True)
 
     t_beats = timing["beats"] if isinstance(timing, dict) else timing

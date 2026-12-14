@@ -1996,8 +1996,121 @@ def _prop_dome_hatch(total_dur: float) -> dict[str, Any]:
     return {"root": root, "style": "drop", "focus": (1.2, 4.4, 6.8), "hatch_l": hatch_l, "hatch_r": hatch_r}
 
 
+def _prop_package_box(total_dur: float) -> dict[str, Any]:
+    """Textured cardboard delivery package with cyan tape, shipping label & pulsing alert marker."""
+    root = make_empty("Prop_package_box", (0.04, 1.48, 0.24))
+    cardboard_m = make_cedar_pbr()
+    tape_m = pmat("PackageTape", (0.08, 0.68, 0.94), rough=0.22, specular=0.65)
+    label_m = pmat("PackageLabel", (0.96, 0.96, 0.94), rough=0.45)
+    ink_m = pmat("PackageInk", (0.10, 0.12, 0.14), rough=0.50)
+    alert_m = make_glow_pbr("pkg_alert", "PackageAlertGlow", (1.0, 0.22, 0.06), (1.0, 0.22, 0.06), strength=10.0)
+
+    make_box("PackageCarton", (0.56, 0.44, 0.36), (0.0, 0.0, 0.18), cardboard_m, root, rot=(0, 0, math.radians(8)), bevel=0.015)
+    make_box("PackageTapeTop", (0.58, 0.11, 0.38), (0.0, 0.0, 0.18), tape_m, root, rot=(0, 0, math.radians(8)), bevel=0.005)
+    make_box("PackageLabel", (0.19, 0.14, 0.02), (0.12, -0.09, 0.365), label_m, root, rot=(0, 0, math.radians(8)), bevel=0.002)
+    make_box("PackageBarcode", (0.12, 0.04, 0.025), (0.12, -0.09, 0.372), ink_m, root, rot=(0, 0, math.radians(8)), bevel=0.0)
+    marker = make_cyl("PackageAlertArrow", 0.09, 0.22, (0.0, 0.0, 0.64), alert_m, root, radius_top=0.01, rot=(math.radians(180), 0, 0), segments=8, bevel=0.008)
+    return {"root": root, "style": "pop", "focus": (0.04, 1.48, 0.48), "bulbs": [marker]}
+
+
+def _prop_thermostat_wall(total_dur: float) -> dict[str, Any]:
+    """Glowing digital smart wall thermostat + spinning entryway ceiling fan for HVAC/fan/bulb topics."""
+    root = make_empty("Prop_thermostat_wall", (1.36, 3.65, 1.48))
+    case_m = make_metal_pbr("ThermoChrome", (0.86, 0.88, 0.92), rough_min=0.14, rough_max=0.22, metallic=0.90)
+    dial_m = make_glow_pbr("thermo_glow", "ThermoScreenGlow", (0.08, 0.88, 1.0), (1.0, 0.42, 0.08), strength=10.0)
+    blade_m = make_cedar_pbr()
+
+    make_cyl("ThermoRingOuter", 0.18, 0.07, (0.0, 0.0, 0.0), case_m, root, rot=(0, math.radians(90), 0), segments=18, bevel=0.01)
+    ring_glow = make_cyl("ThermoGlowFace", 0.135, 0.08, (-0.01, 0.0, 0.0), dial_m, root, rot=(0, math.radians(90), 0), segments=16, bevel=0.005)
+    make_box("ThermoConduit", (0.04, 0.04, 1.50), (0.02, 0.0, -0.75), case_m, root, bevel=0.005)
+
+    # Overhead spinning ceiling fan relative to thermostat root inside hallway
+    fan_hub = make_empty("EntryCeilingFan", (-1.36, 0.20, 1.48))
+    fan_hub.parent = root
+    make_cyl("CeilingFanMotor", 0.14, 0.14, (0.0, 0.0, 0.04), case_m, fan_hub, segments=14, bevel=0.01)
+    for b_idx in range(4):
+        ang = b_idx * (math.pi * 0.5)
+        bx = math.cos(ang) * 0.44
+        by = math.sin(ang) * 0.44
+        make_box(f"CeilingFanBlade_{b_idx}", (0.68, 0.16, 0.025), (bx, by, 0.0), blade_m, fan_hub, rot=(math.radians(8), 0.0, ang), bevel=0.006)
+    return {"root": root, "style": "pop", "focus": (1.36, 3.65, 1.48), "bulbs": [ring_glow], "spinners": [fan_hub]}
+
+
+def _prop_trash_bin(total_dur: float) -> dict[str, Any]:
+    """Tipped emerald suburban trash bin with spilled lid, cans, and glowing critter eyes."""
+    root = make_empty("Prop_trash_bin", (2.45, -2.15, 0.0))
+    bin_m = pmat("TrashBinGreen", (0.08, 0.54, 0.24), rough=0.38, specular=0.45)
+    dark_m = pmat("TrashLidDark", (0.14, 0.16, 0.18), rough=0.50)
+    can_m = make_metal_pbr("TrashCanSilver", (0.85, 0.87, 0.90), rough_min=0.18, rough_max=0.28, metallic=0.88)
+    soda_m = pmat("TrashSodaRed", (0.88, 0.10, 0.12), rough=0.22, metallic=0.4)
+    eye_m = make_glow_pbr("critter_eye", "CritterEyeGlow", (1.0, 0.85, 0.08), (1.0, 0.85, 0.08), strength=14.0)
+
+    make_box("TrashBinBody", (0.68, 0.68, 0.98), (0.0, 0.0, 0.52), bin_m, root, rot=(math.radians(14), math.radians(10), math.radians(-16)), bevel=0.03)
+    make_box("TrashBinLid", (0.74, 0.72, 0.09), (0.28, -0.35, 0.98), dark_m, root, rot=(math.radians(-42), math.radians(18), math.radians(24)), bevel=0.02)
+    make_cyl("TrashWheelL", 0.11, 0.06, (-0.36, 0.22, 0.11), dark_m, root, rot=(0, math.radians(90), 0), segments=12, bevel=0.01)
+    make_cyl("TrashWheelR", 0.11, 0.06, (0.36, 0.22, 0.11), dark_m, root, rot=(0, math.radians(90), 0), segments=12, bevel=0.01)
+    make_cyl("SpilledCan1", 0.055, 0.16, (-0.52, -0.42, 0.06), soda_m, root, rot=(math.radians(82), 0, math.radians(32)), segments=10, bevel=0.005)
+    make_cyl("SpilledCan2", 0.055, 0.16, (-0.28, -0.58, 0.06), can_m, root, rot=(math.radians(88), 0, math.radians(-24)), segments=10, bevel=0.005)
+    eye_l = make_sphere("CritterEyeL", 0.042, (-0.06, -0.24, 0.96), eye_m, root, subdivisions=1)
+    eye_r = make_sphere("CritterEyeR", 0.042, (0.09, -0.24, 0.96), eye_m, root, subdivisions=1)
+    return {"root": root, "style": "pop", "focus": (2.45, -2.15, 0.65), "bulbs": [eye_l, eye_r]}
+
+
+def _prop_driveway_car(total_dur: float) -> dict[str, Any]:
+    """Glossy driveway hero car with flashing red check-engine/alarm lights for car/driveway topics."""
+    root = make_empty("Prop_driveway_car", (4.65, -1.15, 0.05))
+    head_m = make_glow_pbr("car_alarm_head", "CarAlarmHead", (1.0, 0.92, 0.68), (1.0, 0.88, 0.55), strength=10.0)
+    tail_m = make_glow_pbr("car_alarm_tail", "CarAlarmTail", (1.0, 0.08, 0.04), (1.0, 0.08, 0.04), strength=14.0)
+
+    car_empty = make_car(
+        "DrivewayHeroCar",
+        (0.0, 0.0, 0.0),
+        yaw_deg=-90.0,
+        paint_color=(0.86, 0.05, 0.06),
+        headlight_m=head_m,
+        taillight_m=tail_m,
+    )
+    car_empty.parent = root
+    beacon = make_sphere("CheckEngineBeacon", 0.13, (0.0, -1.05, 1.06), tail_m, root, subdivisions=1)
+    return {"root": root, "style": "pop", "focus": (4.65, -1.15, 0.72), "bulbs": [beacon]}
+
+
+THEME_DEFAULT_PROP: dict[str, str] = {
+    "package_theft": "package_box",
+    "sink_tap": "leaky_tap_pipes",
+    "thermostat_hvac": "thermostat_wall",
+    "trash_pest": "trash_bin",
+    "car_garage": "driveway_car",
+    "doorbell": "doorbell",
+}
+
+
+def detect_opening_theme(script: dict[str, Any]) -> str:
+    """Classify the topic/Beat-1 text into one of 6 distinct visual Beat-1 hero openers."""
+    beats = script.get("beats", [])
+    b1_text = str(beats[0].get("narration", "")) if beats else ""
+    b1_props = " ".join(str(p) for p in (beats[0].get("props", []) if beats else []))
+    haystack = f"{script.get('topic', '')} {b1_text} {b1_props}".lower()
+
+    if any(k in haystack for k in ("package_box", "package", "parcel", "amazon", "delivery", "porch pirate", "pirate", "stolen box")):
+        return "package_theft"
+    if any(k in haystack for k in ("leaky_tap_pipes", "tap", "faucet", "sink", "drip", "leak", "pipe", "plumb", "water", "shower", "toilet")):
+        return "sink_tap"
+    if any(k in haystack for k in ("thermostat_wall", "thermostat", "ac ", "air condition", "ceiling fan", "fan", "heater", "fridge", "bulb", "flicker", "temp")):
+        return "thermostat_hvac"
+    if any(k in haystack for k in ("trash_bin", "trash", "garbage", "bin", "raccoon", "squirrel", "rat", "mouse", "mosquito", "bug", "ant", "hoa", "grass", "lawn", "cricket")):
+        return "trash_pest"
+    if any(k in haystack for k in ("driveway_car", "car ", "check engine", "horn", "headlight", "driveway", "garage")):
+        return "car_garage"
+    return "doorbell"
+
+
 PROP_BUILDERS: dict[str, Callable[[float], dict[str, Any]]] = {
     "doorbell": _prop_doorbell,
+    "package_box": _prop_package_box,
+    "thermostat_wall": _prop_thermostat_wall,
+    "trash_bin": _prop_trash_bin,
+    "driveway_car": _prop_driveway_car,
     "drip_shield": _prop_drip_shield,
     "upstairs_chime": _prop_upstairs_chime,
     "leaky_tap_pipes": _prop_leaky_tap_pipes,
@@ -2039,10 +2152,16 @@ def animate_prop_entrance(
     f_reveal = max(2, kit.F(reveal_t))
     PROP_REVEAL_TIMES[prop_name] = reveal_t
 
-    kit.key(root, 1, loc=base_loc, scale=0.001, interp="CONSTANT")
-    kit.key(root, f_reveal - 1, loc=base_loc, scale=0.001, interp="CONSTANT")
+    kit.key(root, 1, loc=base_loc, scale=1.0 if reveal_t <= 0.05 else 0.001, interp="CONSTANT")
+    if reveal_t > 0.05:
+        kit.key(root, f_reveal - 1, loc=base_loc, scale=0.001, interp="CONSTANT")
 
-    if style == "drop":
+    if reveal_t <= 0.05:
+        # Beat-1 opening hero prop starts visible on Frame 1 with a crisp visual hook pulse
+        _safe_key(root, 1, loc=base_loc, scale=1.0, interp="EASE")
+        _safe_key(root, 5, loc=base_loc, scale=1.10, interp="EASE")
+        _safe_key(root, 9, loc=base_loc, scale=1.0, interp="CONSTANT")
+    elif style == "drop":
         drop_loc = base_loc + Vector((0.0, 0.0, 11.0))
         f_land = f_reveal + _df(0.30, 2)
         f_bounce = f_land + _df(0.15, 1)
@@ -3032,7 +3151,9 @@ def stylize_human_character(
 
 
 def setup_character(
-    beats: list[dict[str, Any]], prop_focuses: dict[str, tuple[float, float, float]]
+    beats: list[dict[str, Any]],
+    prop_focuses: dict[str, tuple[float, float, float]],
+    opening_theme: str = "doorbell",
 ) -> dict[int, Vector]:
     kit.load_library(UAL_GLB)
     if not kit.CLIPS:
@@ -3114,8 +3235,16 @@ def setup_character(
         except Exception as p_exc:
             print(f"[blender][warn] Prankster rig skipped safely: {p_exc}", flush=True)
 
+    theme_first_spots = {
+        "package_theft": Vector((-0.55, 1.95, 0.24)),
+        "sink_tap": Vector((-1.75, 2.05, 0.04)),
+        "thermostat_hvac": Vector((0.72, 3.25, 0.42)),
+        "trash_pest": Vector((1.75, -1.75, 0.04)),
+        "car_garage": Vector((3.45, -2.05, 0.04)),
+        "doorbell": Vector((0.22, 3.45, 0.42)),
+    }
     spots = [
-        Vector((0.22, 3.45, 0.42)),  # Inside entryway floor clear of +60 deg red door, beside hallway chime!
+        theme_first_spots.get(opening_theme, Vector((0.22, 3.45, 0.42))),
         Vector((-1.95, 1.15, 0.04)),  # Front-left facade beside sink/pipes
         Vector((1.35, -1.65, 0.04)),  # Front walkway right (out of prankster porch path)
         Vector((-1.65, -2.35, 0.04)), # Front yard left
@@ -3162,11 +3291,21 @@ def setup_character(
                 char_positions[i] = cur_pos.copy()
                 continue
 
+        b1_look_map = {
+            "package_theft": (-0.65, -0.45, 1.35),
+            "sink_tap": (-2.45, -0.65, 1.35),
+            "thermostat_hvac": (0.25, 4.65, 1.48),
+            "trash_pest": (2.15, -4.45, 1.30),
+            "car_garage": (3.95, -4.85, 1.35),
+            "doorbell": (0.05, 4.95, 1.50),
+        }
+        b1_look = b1_look_map.get(opening_theme, (0.05, 4.95, 1.50))
+
         if action == "react":
-            if i >= len(beats) - 3 and cur_pos.y > -2.1:
+            if i > 0 and i >= max(2, len(beats) - 3) and cur_pos.y > -2.1:
                 cur_pos = spots[-1]
-            # On Beat 1 keep Homeowner angled 3/4 toward hallway camera & chime so his friendly face/eyes are clearly seen!
-            react_look = (0.05, 4.95, 1.50) if i == 0 else look_target
+            # On Beat 1 keep Homeowner angled toward opening camera & hero prop so face + prop both read cleanly
+            react_look = b1_look if i == 0 else look_target
             yaw = kit.face(cur_pos, react_look) if i < len(beats) - 1 else kit.face(cur_pos, (0.0, -8.0))
             kit.pose("Homeowner", t0, cur_pos, yaw)
             clip = interact_clip if i == 0 else shock_clips[i % len(shock_clips)]
@@ -3176,11 +3315,11 @@ def setup_character(
                 followup = look_up_clip if esc >= 0.45 else talk_clip
                 kit.act("Homeowner", followup, t0 + 0.95, blend=0.18)
         else:
-            if i == len(beats) - 1:
+            if i > 0 and i == len(beats) - 1:
                 cur_pos = Vector((-0.45, -3.15, 0.04))
                 yaw = kit.face(cur_pos, (0.0, -9.0))
             else:
-                yaw = kit.face(cur_pos, (0.05, 4.95, 1.50) if i == 0 else look_target)
+                yaw = kit.face(cur_pos, b1_look if i == 0 else look_target)
             kit.pose("Homeowner", t0, cur_pos, yaw)
             if i <= 1:
                 clip = interact_clip if i == 0 else talk_clip
@@ -3253,6 +3392,7 @@ def choreograph_camera(
     total_dur: float,
     prop_focuses: dict[str, tuple[float, float, float]],
     char_positions: dict[int, Vector],
+    opening_theme: str = "doorbell",
 ) -> None:
     """@hiddenhome.3d-style interior-to-neighborhood camera rails with crisp shot cuts & guardrails."""
     n_beats = len(beats)
@@ -3274,7 +3414,40 @@ def choreograph_camera(
         dome_active = t0 >= dome_reveal_t or ("concrete_dome" in beat_props)
         allow_interior = False
 
-        if shot_mode == "interior_hallway":
+        if i == 0 and shot_mode in ("interior_hallway", "interior_closeup") and opening_theme != "doorbell":
+            # Depth-aligned 9:16 portrait Beat-1 hook shot framing BOTH Hero & opening prop clearly
+            if opening_theme == "package_theft":
+                c0 = Vector((-1.15, -1.65, 1.62))
+                c1 = Vector((-0.65, -0.65, 1.48))
+                l0 = Vector((-0.22, 1.65, 1.02))
+                l1 = Vector((-0.18, 1.60, 0.96))
+                lens = 24
+            elif opening_theme == "sink_tap":
+                c0 = Vector((-2.85, -2.10, 1.55))
+                c1 = Vector((-2.45, -1.05, 1.42))
+                l0 = Vector((-2.22, 2.00, 1.08))
+                l1 = Vector((-2.28, 2.00, 1.08))
+                lens = 23
+            elif opening_theme == "thermostat_hvac":
+                allow_interior = True
+                c0 = Vector((-0.75, 5.45, 1.62))
+                c1 = Vector((-0.30, 4.75, 1.60))
+                l0 = Vector((0.92, 3.45, 1.50))
+                l1 = Vector((0.98, 3.48, 1.52))
+                lens = 22
+            elif opening_theme == "trash_pest":
+                c0 = Vector((2.15, -5.85, 1.48))
+                c1 = Vector((2.10, -4.65, 1.42))
+                l0 = Vector((2.12, -1.95, 1.00))
+                l1 = Vector((2.15, -1.98, 0.96))
+                lens = 23
+            else:  # car_garage
+                c0 = Vector((3.65, -6.45, 1.52))
+                c1 = Vector((3.85, -5.25, 1.48))
+                l0 = Vector((4.15, -1.65, 1.02))
+                l1 = Vector((4.25, -1.55, 1.00))
+                lens = 22
+        elif shot_mode == "interior_hallway":
             # Positioned cleanly inside open hollow front entryway showing character's front/3-4 face + open red door + indoor chime!
             allow_interior = True
             c0 = Vector((-0.08, 5.28, 1.58))
@@ -3707,10 +3880,25 @@ def main() -> None:
 
     build_environment(total_dur)
 
+    opening_theme = detect_opening_theme(script)
+    theme_prop = THEME_DEFAULT_PROP.get(opening_theme, "doorbell")
+    print(f"[blender] Beat-1 opening visual theme: '{opening_theme}' (opener_prop='{theme_prop}')", flush=True)
+
     prop_focuses: dict[str, tuple[float, float, float]] = {}
     built_props: set[str] = set()
-    for beat in merged_beats:
-        reveal_t = float(beat["start"])
+    if merged_beats and theme_prop not in merged_beats[0].get("props", []):
+        opener_builder = PROP_BUILDERS.get(theme_prop)
+        if opener_builder is not None:
+            try:
+                info = opener_builder(total_dur)
+                animate_prop_entrance(theme_prop, info, 0.0, total_dur)
+                prop_focuses[theme_prop] = info["focus"]
+                built_props.add(theme_prop)
+            except Exception as op_exc:
+                print(f"[blender][warn] Opening prop '{theme_prop}' skipped safely: {op_exc}", flush=True)
+
+    for beat_idx_i, beat in enumerate(merged_beats):
+        reveal_t = 0.0 if beat_idx_i == 0 else float(beat["start"])
         for prop_name in beat.get("props", []):
             if prop_name in built_props:
                 continue
@@ -3730,7 +3918,7 @@ def main() -> None:
 
     char_positions: dict[int, Vector] = {}
     try:
-        char_positions = setup_character(merged_beats, prop_focuses)
+        char_positions = setup_character(merged_beats, prop_focuses, opening_theme=opening_theme)
     except Exception as char_exc:
         print(f"[blender][warn] Character setup degraded cleanly (rendering without hero rig): {char_exc}", flush=True)
 
@@ -3745,7 +3933,7 @@ def main() -> None:
         print(f"[blender][warn] Lighting animation fallback: {light_exc}", flush=True)
 
     try:
-        choreograph_camera(merged_beats, total_dur, prop_focuses, char_positions)
+        choreograph_camera(merged_beats, total_dur, prop_focuses, char_positions, opening_theme=opening_theme)
     except Exception as cam_exc:
         print(f"[blender][warn] Camera choreography fallback shot used: {cam_exc}", flush=True)
         kit.shot(0.0, total_dur, (-5.5, -14.5, 4.2), (4.5, -15.5, 5.2), (0.0, 2.5, 2.0), (0.0, 3.0, 2.2), lens=24, ease="BEZIER")

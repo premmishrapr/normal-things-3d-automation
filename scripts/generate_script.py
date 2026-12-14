@@ -61,6 +61,10 @@ ALLOWED_ACTIONS = ("idle", "walk", "react", "intruder_run", "look_up")
 
 SUPPORTED_PROPS = (
     "doorbell",
+    "package_box",
+    "thermostat_wall",
+    "trash_bin",
+    "driveway_car",
     "drip_shield",
     "upstairs_chime",
     "leaky_tap_pipes",
