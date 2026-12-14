@@ -329,26 +329,25 @@ def assemble_video(
             f"@ {input_fps}fps -> {output_fps}fps 1080x1920",
             flush=True,
         )
-        if not os.path.isfile(thumbnail_path):
-            peak_png = os.path.join(frames_dir, frame_files[int(len(frame_files) * 0.82)])
-            os.makedirs(os.path.dirname(thumbnail_path) or ".", exist_ok=True)
-            subprocess.run(
-                [
-                    "ffmpeg",
-                    "-y",
-                    "-loglevel",
-                    "error",
-                    "-i",
-                    peak_png,
-                    "-vf",
-                    "scale=1080:1920:flags=lanczos",
-                    "-q:v",
-                    "2",
-                    thumbnail_path,
-                ],
-                check=True,
-            )
-            print(f"[assemble] Generated fallback thumbnail -> {thumbnail_path}", flush=True)
+        peak_png = os.path.join(frames_dir, frame_files[int(len(frame_files) * 0.82)])
+        os.makedirs(os.path.dirname(thumbnail_path) or ".", exist_ok=True)
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-y",
+                "-loglevel",
+                "error",
+                "-i",
+                peak_png,
+                "-vf",
+                "scale=1080:1920:flags=lanczos+accurate_rnd,unsharp=5:5:0.75:3:3:0.30,eq=contrast=1.05:saturation=1.18:gamma=0.98",
+                "-q:v",
+                "2",
+                thumbnail_path,
+            ],
+            check=True,
+        )
+        print(f"[assemble] Generated vibrant HD thumbnail -> {thumbnail_path}", flush=True)
     elif os.path.isfile(raw_video_path):
         video_input_args = ["-i", os.path.abspath(raw_video_path)]
     else:
@@ -414,8 +413,8 @@ def assemble_video(
     filter_complex = ";".join(filter_parts)
 
     # Run FFmpeg from out_dir with relative captions.ass so libass avoids Windows drive-colon issues.
-    # Apply shot-aware (scd=fdiff) motion-compensated 30fps -> 60fps interpolation before Lanczos 1080x1920 upscale,
-    # preventing ghosting across hard camera cuts, then burn clean centered captions (no watermark).
+    # Shot-aware 30->60fps interpolation, crisp 1080x1920 Lanczos + unsharp detail boost, vibrant color grade,
+    # clean centered 1-word captions (no watermark), and high-profile CRF 20 H.264 encode (crisp HD, compact size).
     cmd = [
         "ffmpeg",
         "-y",
@@ -427,7 +426,10 @@ def assemble_video(
         "-vf",
         (
             f"minterpolate=fps={output_fps}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1:scd=fdiff:scd_threshold=8,"
-            "scale=1080:1920:flags=lanczos,subtitles=captions.ass,format=yuv420p"
+            "scale=1080:1920:flags=lanczos+accurate_rnd,"
+            "unsharp=5:5:0.75:3:3:0.30,"
+            "eq=contrast=1.05:saturation=1.18:gamma=0.98,"
+            "subtitles=captions.ass,format=yuv420p"
         ),
         "-map",
         "0:v",
@@ -435,10 +437,14 @@ def assemble_video(
         "[aout]",
         "-c:v",
         "libx264",
+        "-profile:v",
+        "high",
+        "-level:v",
+        "4.2",
         "-preset",
         "medium",
         "-crf",
-        "18",
+        "20",
         "-pix_fmt",
         "yuv420p",
         "-c:a",

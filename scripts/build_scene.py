@@ -58,8 +58,8 @@ def _safe_fcurves(idb):
 kit._fcurves = _safe_fcurves
 
 FPS = 30
-RENDER_W = 480
-RENDER_H = 854
+RENDER_W = 540
+RENDER_H = 960
 MAT_CACHE: dict[str, bpy.types.Material] = {}
 EMIT_SOCKETS: dict[str, tuple[bpy.types.NodeSocket, bpy.types.NodeSocket, bpy.types.Material]] = {}
 PROP_REVEAL_TIMES: dict[str, float] = {}
@@ -241,9 +241,9 @@ def make_siding_pbr() -> bpy.types.Material:
 
         ramp = nt.nodes.new("ShaderNodeValToRGB")
         ramp.color_ramp.elements[0].position = 0.15
-        ramp.color_ramp.elements[0].color = (0.86, 0.79, 0.65, 1.0)
+        ramp.color_ramp.elements[0].color = (0.82, 0.75, 0.60, 1.0)
         ramp.color_ramp.elements[1].position = 0.88
-        ramp.color_ramp.elements[1].color = (0.98, 0.93, 0.82, 1.0)
+        ramp.color_ramp.elements[1].color = (0.98, 0.94, 0.84, 1.0)
         nt.links.new(comb.outputs["Value"], ramp.inputs["Fac"])
         nt.links.new(ramp.outputs["Color"], bsdf.inputs["Base Color"])
 
@@ -254,7 +254,7 @@ def make_siding_pbr() -> bpy.types.Material:
         nt.links.new(r_map.outputs["Result"], bsdf.inputs["Roughness"])
 
         bump = nt.nodes.new("ShaderNodeBump")
-        bump.inputs["Strength"].default_value = 0.22
+        bump.inputs["Strength"].default_value = 0.28
         bump.inputs["Distance"].default_value = 0.025
         nt.links.new(comb.outputs["Value"], bump.inputs["Height"])
         nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
@@ -268,16 +268,16 @@ def make_roof_tiles_pbr() -> bpy.types.Material:
     """Overlapping terracotta/slate roof tiles (Brick staggered rows + roughness/bump)."""
     if "HouseRoof" in MAT_CACHE:
         return MAT_CACHE["HouseRoof"]
-    m = pmat("HouseRoof", (0.72, 0.24, 0.18), rough=0.52, specular=0.38, reuse=False)
+    m = pmat("HouseRoof", (0.68, 0.16, 0.08), rough=0.48, specular=0.38, reuse=False)
 
     def _build(nt: bpy.types.NodeTree, bsdf: bpy.types.Node) -> None:
         vec = _mapping_vec(nt, scale=(1.0, 1.0, 1.0), rot=(math.radians(32), 0.0, 0.0))
 
         brick = nt.nodes.new("ShaderNodeTexBrick")
         brick.offset = 0.5
-        brick.inputs["Color1"].default_value = (0.74, 0.25, 0.17, 1.0)
-        brick.inputs["Color2"].default_value = (0.58, 0.18, 0.14, 1.0)
-        brick.inputs["Mortar"].default_value = (0.32, 0.11, 0.09, 1.0)
+        brick.inputs["Color1"].default_value = (0.72, 0.17, 0.08, 1.0)
+        brick.inputs["Color2"].default_value = (0.52, 0.12, 0.06, 1.0)
+        brick.inputs["Mortar"].default_value = (0.24, 0.06, 0.03, 1.0)
         brick.inputs["Scale"].default_value = 5.5
         brick.inputs["Mortar Size"].default_value = 0.03
         brick.inputs["Brick Width"].default_value = 0.45
@@ -451,7 +451,7 @@ def make_grass_pbr() -> bpy.types.Material:
     """Multi-tone lush grass blending emerald & olive greens with micro blade bump."""
     if "EnvGrass" in MAT_CACHE:
         return MAT_CACHE["EnvGrass"]
-    m = pmat("EnvGrass", (0.16, 0.50, 0.14), rough=0.82, specular=0.20, reuse=False)
+    m = pmat("EnvGrass", (0.12, 0.52, 0.06), rough=0.82, specular=0.18, reuse=False)
 
     def _build(nt: bpy.types.NodeTree, bsdf: bpy.types.Node) -> None:
         vec_patch = _mapping_vec(nt, scale=(0.28, 0.28, 0.28))
@@ -475,11 +475,11 @@ def make_grass_pbr() -> bpy.types.Material:
 
         ramp = nt.nodes.new("ShaderNodeValToRGB")
         ramp.color_ramp.elements[0].position = 0.25
-        ramp.color_ramp.elements[0].color = (0.09, 0.36, 0.09, 1.0)  # emerald shadow
+        ramp.color_ramp.elements[0].color = (0.05, 0.34, 0.04, 1.0)  # deep lush emerald shadow
         mid_stop = ramp.color_ramp.elements.new(0.55)
-        mid_stop.color = (0.18, 0.52, 0.14, 1.0)
+        mid_stop.color = (0.14, 0.54, 0.06, 1.0)
         ramp.color_ramp.elements[2].position = 0.85
-        ramp.color_ramp.elements[2].color = (0.29, 0.56, 0.15, 1.0)  # warm olive highlight
+        ramp.color_ramp.elements[2].color = (0.26, 0.64, 0.08, 1.0)  # vibrant sunlit green highlight
         nt.links.new(mix_n.outputs["Value"], ramp.inputs["Fac"])
         nt.links.new(ramp.outputs["Color"], bsdf.inputs["Base Color"])
 
@@ -1103,7 +1103,7 @@ def make_car(
     """Multi-part beveled neighborhood car with bumpers, angled glass, 5-spoke wheels, mirrors & lights."""
     root = make_empty(name, loc)
     root.rotation_euler = (0.0, 0.0, math.radians(yaw_deg))
-    paint_m = pmat(f"{name}_Paint", paint_color, rough=0.20, metallic=0.40, specular=0.85)
+    paint_m = pmat(f"{name}_Paint", paint_color, rough=0.16, metallic=0.42, specular=0.90)
     glass_m = pmat("CarGlass", (0.05, 0.09, 0.15), rough=0.05, metallic=0.15, ior=1.50)
     tire_m = pmat("CarTire", (0.08, 0.08, 0.10), rough=0.72)
     bumper_m = pmat("CarBumper", (0.14, 0.15, 0.17), rough=0.42, metallic=0.25)
@@ -1139,26 +1139,26 @@ def make_car(
 # ------------------------------------------------------------------ Base Suburban Environment
 def build_environment(total_dur: float) -> dict[str, Any]:
     grass_m = make_grass_pbr()
-    hill_m = make_foliage_pbr("EnvHills", (0.10, 0.34, 0.11), (0.19, 0.48, 0.16))
+    hill_m = make_foliage_pbr("EnvHills", (0.06, 0.34, 0.06), (0.15, 0.54, 0.09))
     road_m = make_asphalt_pbr()
-    stripe_m = pmat("EnvStripe", (0.96, 0.78, 0.14), rough=0.52, specular=0.35)
-    white_paint_m = pmat("EnvRoadWhite", (0.94, 0.94, 0.92), rough=0.52)
+    stripe_m = pmat("EnvStripe", (0.98, 0.76, 0.06), rough=0.48, specular=0.35)
+    white_paint_m = pmat("EnvRoadWhite", (0.96, 0.96, 0.94), rough=0.48)
     concrete_m = make_sidewalk_pbr("EnvConcrete")
     wall_m = make_siding_pbr()
     brick_m = make_brick_pbr()
     roof_m = make_roof_tiles_pbr()
     cedar_m = make_cedar_pbr()
     trim_m = make_painted_trim_pbr()
-    door_m = pmat("HouseDoor", (0.80, 0.08, 0.07), rough=0.28, specular=0.55)
-    brass_m = make_metal_pbr("HouseBrass", (0.92, 0.74, 0.22), rough_min=0.18, rough_max=0.28, metallic=0.88)
-    garage_m = pmat("GarageDoor", (0.88, 0.90, 0.92), rough=0.40, specular=0.45)
+    door_m = pmat("HouseDoor", (0.78, 0.04, 0.04), rough=0.22, specular=0.60)
+    brass_m = make_metal_pbr("HouseBrass", (0.94, 0.72, 0.18), rough_min=0.16, rough_max=0.26, metallic=0.90)
+    garage_m = pmat("GarageDoor", (0.90, 0.92, 0.94), rough=0.38, specular=0.45)
     win_m = make_glow_pbr("window", "WindowGlow", (0.04, 0.10, 0.16), (1.0, 0.78, 0.32), strength=0.0, rough=0.06, metallic=0.10, ior=1.50)
     lamp_m = make_glow_pbr("lamp", "LampGlow", (0.95, 0.94, 0.92), (1.0, 0.84, 0.36), strength=1.0, rough=0.12)
     car_head_m = make_glow_pbr("car_head", "CarHeadlight", (1.0, 0.98, 0.86), (1.0, 0.96, 0.80), strength=6.0)
-    car_tail_m = make_glow_pbr("car_tail", "CarTaillight", (0.95, 0.08, 0.06), (1.0, 0.08, 0.06), strength=8.0)
-    leaf_m = make_foliage_pbr("TreeLeaf", (0.10, 0.40, 0.12), (0.20, 0.58, 0.18))
-    leaf2_m = make_foliage_pbr("TreeLeafAlt", (0.14, 0.44, 0.14), (0.26, 0.64, 0.20))
-    cloud_m = pmat("SkyCloud", (0.98, 0.99, 1.0), rough=0.90, emit=(0.95, 0.97, 1.0), strength=0.35)
+    car_tail_m = make_glow_pbr("car_tail", "CarTaillight", (0.95, 0.06, 0.04), (1.0, 0.06, 0.04), strength=8.0)
+    leaf_m = make_foliage_pbr("TreeLeaf", (0.06, 0.42, 0.06), (0.16, 0.64, 0.09))
+    leaf2_m = make_foliage_pbr("TreeLeafAlt", (0.09, 0.48, 0.08), (0.24, 0.68, 0.11))
+    cloud_m = pmat("SkyCloud", (0.99, 0.99, 1.0), rough=0.90, emit=(0.95, 0.97, 1.0), strength=0.35)
     sky_orb_m = make_glow_pbr("sky_orb", "SkyOrb", (1.0, 0.90, 0.45), (1.0, 0.88, 0.45), strength=5.0, rough=0.2)
     neighbor_wall = pmat("NeighborWall", (0.86, 0.82, 0.75), rough=0.65)
     neighbor_roof = make_roof_tiles_pbr()
@@ -1192,8 +1192,8 @@ def build_environment(total_dur: float) -> dict[str, Any]:
 
     # Hollow Enterable Hero Suburban House centered at X=0, Y=5.0 facing -Y
     house = make_empty("HeroHouse", (0.0, 0.0, 0.0))
-    shutter_m = pmat("HouseShutter", (0.16, 0.44, 0.68), rough=0.42, specular=0.42)
-    ridge_m = make_concrete_pbr("RoofRidge", (0.58, 0.24, 0.18), (0.74, 0.32, 0.22), scale=8.0)
+    shutter_m = pmat("HouseShutter", (0.06, 0.38, 0.76), rough=0.34, specular=0.48)
+    ridge_m = make_concrete_pbr("RoofRidge", (0.54, 0.14, 0.08), (0.70, 0.20, 0.11), scale=8.0)
     interior_wall_m = pmat("InteriorPlaster", (0.76, 0.62, 0.44), rough=0.72, specular=0.18)
     mat_rug_m = make_fabric_pbr("EntryMat", (0.68, 0.62, 0.50), (0.78, 0.72, 0.60), rough=0.88, scale=18.0)
     interior_glow_m = make_glow_pbr("hall_bulb", "HallBulbGlow", (1.0, 0.96, 0.84), (1.0, 0.90, 0.68), strength=14.0)
@@ -1293,12 +1293,16 @@ def build_environment(total_dur: float) -> dict[str, Any]:
     make_box("DoorFrameL", (0.12, 0.26, 2.12), (-0.54, 2.66, 1.28), trim_m, house, bevel=0.012)
     make_box("DoorFrameR", (0.12, 0.26, 2.12), (0.54, 2.66, 1.28), trim_m, house, bevel=0.012)
     make_box("DoorFrameTop", (1.20, 0.26, 0.14), (0.0, 2.66, 2.28), trim_m, house, bevel=0.012)
+    flower_a_m = pmat("WinFlowerPink", (0.92, 0.16, 0.42), rough=0.48)
+    flower_b_m = pmat("WinFlowerGold", (0.98, 0.74, 0.08), rough=0.48)
     for wx in (-2.15, 2.15):
         make_box(f"WinFrame_{wx}", (1.20, 0.16, 1.20), (wx, 2.58, 1.76), trim_m, house, bevel=0.015)
         make_box(f"WinGlass_{wx}", (0.98, 0.12, 0.98), (wx, 2.60, 1.76), win_m, house, bevel=0.0)
         make_box(f"WinSill_{wx}", (1.32, 0.24, 0.10), (wx, 2.49, 1.14), cedar_m, house, bevel=0.015)
         make_box(f"WinFlowerBox_{wx}", (1.06, 0.20, 0.18), (wx, 2.44, 1.00), cedar_m, house, bevel=0.01)
         make_box(f"WinFoliage_{wx}", (0.96, 0.16, 0.14), (wx, 2.44, 1.10), leaf2_m, house, bevel=0.02)
+        for fi, fox in enumerate((-0.34, -0.11, 0.12, 0.35)):
+            make_sphere(f"WinBloom_{wx}_{fi}", 0.065, (wx + fox, 2.40, 1.19), flower_a_m if fi % 2 == 0 else flower_b_m, house, subdivisions=1)
         make_box(f"WinMullionV_{wx}", (0.05, 0.15, 0.98), (wx, 2.55, 1.76), trim_m, house, bevel=0.0)
         make_box(f"WinMullionH_{wx}", (0.98, 0.15, 0.05), (wx, 2.55, 1.76), trim_m, house, bevel=0.0)
         for sh_s in (-0.76, 0.76):
@@ -1318,10 +1322,10 @@ def build_environment(total_dur: float) -> dict[str, Any]:
         make_cyl(f"LampHood_{idx}", 0.30, 0.18, (lx, -5.85, 3.60), lamp_metal_m, segments=12, radius_top=0.14, bevel=0.01)
         make_sphere(f"LampBulb_{idx}", 0.18, (lx, -5.85, 3.46), lamp_m, subdivisions=1)
 
-    # Backed-up neighborhood cars on the street for street_checkpoint & aerial_neighborhood
-    make_car("CarRed", (-7.6, -8.8, 0.0), 4.0, (0.86, 0.18, 0.16), car_head_m, car_tail_m)
-    make_car("CarTeal", (-12.5, -8.9, 0.0), 2.0, (0.16, 0.54, 0.66), car_head_m, car_tail_m)
-    make_car("CarSilver", (10.2, -11.9, 0.0), 178.0, (0.76, 0.78, 0.82), car_head_m, car_tail_m)
+    # Backed-up neighborhood cars on the street in vivid candy-gloss colors
+    make_car("CarRed", (-7.6, -8.8, 0.0), 4.0, (0.76, 0.04, 0.04), car_head_m, car_tail_m)
+    make_car("CarTeal", (-12.5, -8.9, 0.0), 2.0, (0.03, 0.42, 0.72), car_head_m, car_tail_m)
+    make_car("CarSilver", (10.2, -11.9, 0.0), 178.0, (0.90, 0.56, 0.03), car_head_m, car_tail_m)
 
     # White picket yard fence (matching @hiddenhome.3d neighborhood look)
     fence_m = make_painted_trim_pbr()
@@ -1335,11 +1339,11 @@ def build_environment(total_dur: float) -> dict[str, Any]:
 
     # Neighboring houses along & across street for aerial & traffic context
     for idx, (nx, ny, w_col) in enumerate((
-        (-14.2, 7.2, (0.86, 0.82, 0.75)),
-        (15.4, 7.2, (0.82, 0.78, 0.70)),
-        (-12.5, -18.5, (0.76, 0.36, 0.28)),
-        (0.5, -18.8, (0.84, 0.82, 0.76)),
-        (13.5, -18.2, (0.70, 0.32, 0.26)),
+        (-14.2, 7.2, (0.92, 0.86, 0.62)),
+        (15.4, 7.2, (0.54, 0.78, 0.90)),
+        (-12.5, -18.5, (0.80, 0.24, 0.16)),
+        (0.5, -18.8, (0.92, 0.90, 0.84)),
+        (13.5, -18.2, (0.84, 0.52, 0.22)),
     )):
         nw_m = pmat(f"NeighborWall_{idx}", w_col, rough=0.65)
         rot_door_y = ny + (-2.32 if ny > 0 else 2.32)
@@ -2258,10 +2262,10 @@ def animate_lighting(beats: list[dict[str, Any]], total_dur: float) -> None:
     _safe_link(nt, mix_res, _sock_in(bg, "Color", fallback_idx=0))
     _safe_link(nt, _sock_out(bg, "Background", fallback_idx=0), _sock_in(wo, "Surface", fallback_idx=0))
 
-    # Key SUN light (crisp sunny shadow angle) + Subtle cool sky fill (keeps grass & walls vivid, zero white wash)
+    # Key SUN light (crisp noiseless shadow edge) + Subtle sky fill (rich saturated colors, zero milky wash)
     key_ld = bpy.data.lights.new("SunKey", "SUN")
     key_ld.use_shadow = True
-    key_ld.angle = math.radians(2.8)
+    key_ld.angle = math.radians(1.2)
     key_lo = bpy.data.objects.new("SunKey", key_ld)
     key_lo.rotation_mode = "XYZ"
     _link_obj(key_lo)
@@ -2286,14 +2290,14 @@ def animate_lighting(beats: list[dict[str, Any]], total_dur: float) -> None:
 
     presets = {
         "day": {
-            "horizon": (0.48, 0.80, 1.00),
-            "zenith": (0.04, 0.28, 0.86),
-            "bg_strength": 0.92,
+            "horizon": (0.28, 0.70, 1.00),
+            "zenith": (0.02, 0.22, 0.88),
+            "bg_strength": 0.84,
             "sun_rot": (math.radians(48), math.radians(18), math.radians(-32)),
-            "sun_energy": 5.2,
+            "sun_energy": 5.4,
             "sun_color": (1.00, 0.95, 0.84),
-            "fill_energy": 110.0,
-            "fill_color": (0.64, 0.84, 1.00),
+            "fill_energy": 95.0,
+            "fill_color": (0.58, 0.82, 1.00),
             "porch_pt": 18.0,
             "yard_pt": 0.0,
             "flood_pt": 0.0,
@@ -2302,13 +2306,13 @@ def animate_lighting(beats: list[dict[str, Any]], total_dur: float) -> None:
             "flood_emit": 3.5,
             "car_emit": 1.2,
             "orb_loc": (-13.0, 36.0, 20.0),
-            "orb_color": (1.00, 0.96, 0.68),
-            "orb_emit": 6.5,
+            "orb_color": (1.00, 0.94, 0.56),
+            "orb_emit": 7.5,
         },
         "sunset": {
-            "horizon": (1.00, 0.64, 0.32),
-            "zenith": (0.10, 0.34, 0.82),
-            "bg_strength": 0.88,
+            "horizon": (1.00, 0.50, 0.16),
+            "zenith": (0.10, 0.22, 0.74),
+            "bg_strength": 0.82,
             "sun_rot": (math.radians(58), math.radians(16), math.radians(-42)),
             "sun_energy": 4.6,
             "sun_color": (1.00, 0.78, 0.46),
@@ -3544,30 +3548,36 @@ def configure_eevee_and_render(
         active_samples = 5
     else:
         ee = getattr(sc, "eevee", None)
-        _set_prop_safe(ee, "taa_render_samples", 3)
+        _set_prop_safe(ee, "taa_render_samples", 4)
         if not hasattr(ee, "taa_render_samples"):
-            _set_prop_safe(ee, "taa_samples", 3)
+            _set_prop_safe(ee, "taa_samples", 4)
         _set_prop_safe(ee, "use_shadows", True)
         _set_prop_safe(ee, "shadow_ray_count", 1)
         _set_prop_safe(ee, "shadow_step_count", 4)
-        _set_prop_safe(ee, "shadow_resolution_scale", 0.65)
+        _set_prop_safe(ee, "shadow_resolution_scale", 0.85)
         _set_prop_safe(ee, "use_raytracing", False)
         _set_prop_safe(ee, "use_fast_gi", False)
         _set_prop_safe(ee, "use_gtao", False)
         _set_prop_safe(ee, "use_volumetric_lights", False)
         _set_prop_safe(ee, "use_shadow_jitter_overblur", False)
-        active_samples = 3
+        active_samples = 4
 
     try:
-        valid_vt = {it.identifier for it in sc.view_settings.bl_rna.properties["view_transform"].enum_items}
-        if "AgX" in valid_vt:
-            sc.view_settings.view_transform = "AgX"
-        valid_looks = {it.identifier for it in sc.view_settings.bl_rna.properties["look"].enum_items}
-        for cand in ("AgX - Medium High Contrast", "Medium High Contrast", "AgX - Punchy", "Punchy", "None"):
-            if cand in valid_looks:
+        # Note: static bl_rna enum_items reports ['NONE'] for dynamic OCIO transforms/looks in Blender 4.2,
+        # so assign directly inside try/except!
+        for vt in ("AgX", "Filmic", "Standard"):
+            try:
+                sc.view_settings.view_transform = vt
+                break
+            except Exception:
+                continue
+        for cand in ("AgX - Punchy", "AgX - High Contrast", "AgX - Medium High Contrast", "Punchy", "High Contrast", "None"):
+            try:
                 sc.view_settings.look = cand
                 break
-        _set_prop_safe(sc.view_settings, "exposure", 0.15)
+            except Exception:
+                continue
+        _set_prop_safe(sc.view_settings, "exposure", 0.08)
     except Exception as exc:
         print(f"[blender][warn] Color management setup fallback: {exc}", flush=True)
 
@@ -3599,7 +3609,8 @@ def configure_eevee_and_render(
     total_chunk_frames = sum(f1 - f0 + 1 for f0, f1 in spans)
     print(
         f"[blender] Rendering beats {selected_beats} ({total_chunk_frames} frames across {spans}, "
-        f"{RENDER_W}x{RENDER_H} @ {FPS}fps, exposure=0.15, samples={active_samples}) via {sc.render.engine}...",
+        f"{RENDER_W}x{RENDER_H} @ {FPS}fps, vt={sc.view_settings.view_transform}/{sc.view_settings.look}, "
+        f"exposure=0.08, samples={active_samples}) via {sc.render.engine}...",
         flush=True,
     )
     for f0, f1 in spans:
