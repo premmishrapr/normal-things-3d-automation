@@ -18,6 +18,9 @@ from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaFileUpload
 
+import peak_tracker
+import trending_tags
+
 DEFAULT_EXPECTED_CHANNEL = "Normal Things 3D"
 VALID_PRIVACY = {"public", "unlisted", "private"}
 RETRYABLE_STATUS_CODES = {500, 502, 503, 504}
@@ -104,14 +107,23 @@ def upload_short(
     with open(script_path, "r", encoding="utf-8") as f:
         script = json.load(f)
 
+    topic = str(script.get("topic", "Everyday Object")).strip()
     title = str(script.get("youtube_title", "Normal Things 3D #Shorts")).strip()[:100]
-    description = str(script.get("youtube_description", "#Shorts #NormalThings3D")).strip()
-    tags = script.get("youtube_tags", ["Shorts", "NormalThings3D", "3DAnimation"])
+    raw_description = str(script.get("youtube_description", "#Shorts #NormalThings3D")).strip()
+    raw_tags = script.get("youtube_tags", ["Shorts", "NormalThings3D", "3DAnimation"])
+    run_slot = os.getenv("RUN_SLOT", peak_tracker.DEFAULT_SLOT).strip() or peak_tracker.DEFAULT_SLOT
 
     if dry_run:
+        meta = trending_tags.select_trending_metadata(
+            topic=topic,
+            base_tags=raw_tags if isinstance(raw_tags, list) else [],
+            youtube_client=None,
+            enable_network=False,
+        )
         print(
             f"[youtube] DRY_RUN=true -> skipping upload. Would upload '{title}' "
-            f"(privacy={privacy_status}, target='{expected_channel}')",
+            f"(privacy={privacy_status}, target='{expected_channel}', slot={run_slot}, "
+            f"tags={len(meta['tags'])}, hashtags={' '.join(meta['hashtags'][:5])})",
             flush=True,
         )
         return None
@@ -119,52 +131,106 @@ def upload_short(
     youtube = _build_youtube_client()
     verify_target_channel(youtube, expected_channel)
 
-    body = {
-        "snippet": {
-            "title": title,
-            "description": description,
-            "tags": tags,
-            "categoryId": "23",  # Comedy
-            "defaultLanguage": "en",
-        },
-        "status": {
-            "privacyStatus": privacy_status,
+    # Enrich tags & hashtags with live YouTube mostPopular & Search Suggest trends (460-char safe)
+    meta = trending_tags.select_trending_metadata(
+        topic=topic,
+        base_tags=raw_tags if isinstance(raw_tags, list) else [],
+        youtube_client=youtube,
+        enable_network=True,
+    )
+    tags = meta["tags"]
+    description = trending_tags.format_trending_description(
+        raw_description,
+        topic=topic,
+        hashtags=meta["hashtags"],
+    )
+    print(
+        f"[youtube] Trending metadata ({meta['source']}): {len(tags)} tags, hashtags={' '.join(meta['hashtags'])}",
+        flush=True,
+    )
+
+    # Analyze daily channel performance by hour & decide immediate vs scheduled publishAt peak slot
+    peak_plan = peak_tracker.plan_peak_publish(
+        youtube,
+        run_slot=run_slot,
+        privacy_status=privacy_status,
+    )
+    sched = peak_plan["schedule"]
+    upload_privacy = str(sched["upload_privacy"])
+    publish_at = sched.get("publish_at")
+
+    def _build_body(priv: str, pub_at: str | None) -> dict[str, Any]:
+        status_block: dict[str, Any] = {
+            "privacyStatus": priv,
             "selfDeclaredMadeForKids": False,
-        },
-    }
+        }
+        if pub_at and priv == "private":
+            status_block["publishAt"] = pub_at
+        return {
+            "snippet": {
+                "title": title,
+                "description": description,
+                "tags": tags,
+                "categoryId": "23",  # Comedy
+                "defaultLanguage": "en",
+            },
+            "status": status_block,
+        }
 
-    media = MediaFileUpload(
-        video_path,
-        mimetype="video/mp4",
-        chunksize=4 * 1024 * 1024,
-        resumable=True,
-    )
-    request = youtube.videos().insert(
-        part="snippet,status",
-        body=body,
-        media_body=media,
-    )
+    def _execute_resumable(body_payload: dict[str, Any]) -> dict[str, Any]:
+        media = MediaFileUpload(
+            video_path,
+            mimetype="video/mp4",
+            chunksize=4 * 1024 * 1024,
+            resumable=True,
+        )
+        req = youtube.videos().insert(
+            part="snippet,status",
+            body=body_payload,
+            media_body=media,
+        )
+        resp_obj = None
+        retry = 0
+        while resp_obj is None:
+            try:
+                status, resp_obj = req.next_chunk()
+                if status:
+                    print(f"[youtube] Upload progress: {int(status.progress() * 100)}%", flush=True)
+            except HttpError as err:
+                if err.resp.status in RETRYABLE_STATUS_CODES and retry < 5:
+                    retry += 1
+                    wait_s = 2 ** retry
+                    print(f"[youtube] Transient HTTP {err.resp.status}; retrying in {wait_s}s...", flush=True)
+                    time.sleep(wait_s)
+                else:
+                    raise
+        return resp_obj
 
-    print(f"[youtube] Uploading '{title}' ({privacy_status})...", flush=True)
-    response = None
-    retry = 0
-    while response is None:
-        try:
-            status, response = request.next_chunk()
-            if status:
-                print(f"[youtube] Upload progress: {int(status.progress() * 100)}%", flush=True)
-        except HttpError as err:
-            if err.resp.status in RETRYABLE_STATUS_CODES and retry < 5:
-                retry += 1
-                wait_s = 2 ** retry
-                print(f"[youtube] Transient HTTP {err.resp.status}; retrying in {wait_s}s...", flush=True)
-                time.sleep(wait_s)
-            else:
-                raise
+    print(
+        f"[youtube] Uploading '{title}' (privacy={upload_privacy}"
+        f"{', publishAt=' + publish_at if publish_at else ''})...",
+        flush=True,
+    )
+    try:
+        response = _execute_resumable(_build_body(upload_privacy, publish_at))
+    except HttpError as err:
+        # Fallback: if YouTube rejects future publishAt (400), upload immediately using privacy_status
+        if publish_at and getattr(err.resp, "status", None) == 400:
+            print(
+                f"[youtube] Warning: publishAt={publish_at} rejected (HTTP 400); "
+                f"retrying immediate upload with privacy='{privacy_status}'.",
+                flush=True,
+            )
+            sched["mode"] = f"fallback_immediate_{privacy_status}"
+            sched["publish_at"] = None
+            response = _execute_resumable(_build_body(privacy_status, None))
+        else:
+            raise
 
     video_id = response["id"]
     shorts_url = f"https://youtube.com/shorts/{video_id}"
     print(f"[youtube] Upload complete! Video URL: {shorts_url}", flush=True)
+    peak_tracker.record_peak_report(peak_plan, video_url=shorts_url, dry_run=dry_run)
 
     if os.path.isfile(thumbnail_path):
         try:

@@ -22,11 +22,11 @@ from typing import Any
 import edge_tts
 
 VOICE_CHAIN = ("en-US-AndrewNeural", "en-US-ChristopherNeural")
-VOICE_RATE = "+3%"
+VOICE_RATE = "+6%"
 SAMPLE_RATE = 44100
-INTER_BEAT_PAUSE_SEC = 0.25
-PUNCHLINE_PAUSE_SEC = 0.45
-TAIL_PAD_SEC = 0.75
+INTER_BEAT_PAUSE_SEC = 0.14
+PUNCHLINE_PAUSE_SEC = 0.28
+TAIL_PAD_SEC = 0.14
 TICKS_PER_SEC = 10_000_000.0
 
 

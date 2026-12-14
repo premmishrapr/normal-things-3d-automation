@@ -17,6 +17,8 @@ from typing import Any
 from google import genai
 from google.genai import types
 
+import trending_tags
+
 MODEL_FALLBACK_CHAIN = [
     "gemini-4-hydrogen",
     "gemini-3.8-flash",
@@ -138,13 +140,13 @@ Every single beat MUST flow in a crisp "If you ... / But ... / So ... / Now ..."
 HARD CONSTRAINTS:
 1. Output strictly valid JSON (no markdown, no comments) matching this schema:
 {{
-  "youtube_title": "string (punchy, <= 65 chars, MUST include #Shorts)",
-  "youtube_description": "string (2-3 witty lines + hashtags including #Shorts #3DAnimation #NormalThings3D)",
-  "youtube_tags": ["array", "of", "8-12", "relevant", "tags"],
+  "youtube_title": "string (high-CTR curiosity gap, <= 58 chars, MUST include #Shorts)",
+  "youtube_description": "string (1 witty hook line + 1 fun question for comments + hashtags including #Shorts)",
+  "youtube_tags": ["array", "of", "8-14", "high-reach", "relevant", "tags"],
   "beats": [
     {{
       "beat_index": 1,
-      "narration": "string (10-18 words, conversational deadpan second-person 'you', no emojis/stage directions)",
+      "narration": "string (8-14 words, punchy deadpan second-person 'you', no emojis/stage directions; Beat 1 MUST start with a <= 7 word scroll-stop hook!)",
       "camera_shot": "interior_hallway | interior_closeup | wire_pan_up | window_flythrough | porch_reveal | night_intruder_porch | street_checkpoint | traffic_jam_aerial | aerial_neighborhood | dome_climax",
       "lighting": "day | sunset | night",
       "sfx": "pop | ding_dong | ding | rain | zap | drill | shutter | alarm | heavy_thud",
@@ -154,13 +156,14 @@ HARD CONSTRAINTS:
     }}
   ]
 }}
-2. Beat count MUST be between 10 and 14 beats (prefer 12 beats).
-3. Total narration word count across all beats MUST be between 135 and 205 words so the finished Short runs 55-75 seconds at a natural conversational pace.
-4. Pacing & cinematography arc (SUNNY, CLEAR DAYLIGHT WEATHER):
-   - Beats 1-3 (Inside doorway / pipe leak / upstairs fix): Start inside the open doorway ("interior_hallway" / "interior_closeup", "day"), introduce a splash/short or nuisance ("day", "pop"/"zap" sfx), run wiring cleanly outside up toward the open upstairs window ("wire_pan_up" -> "window_flythrough", "upstairs_chime", "sound_waves" vfx).
+2. Beat count MUST be between 10 and 12 beats (prefer 10–11 tight beats).
+3. Total narration word count across all beats MUST be between 105 and 145 words so the finished Short hits the viral 38–48 second retention & replay sweet spot.
+4. Pacing & cinematography arc (SUNNY, CLEAR DAYLIGHT + HOOK + SEAMLESS LOOP):
+   - Beat 1 (0–2s SCROLL-STOP HOOK inside doorway): Open immediately with a shock/mistake curiosity hook in <= 7 words ("You silenced a dripping tap. Big mistake.") with instant action ("interior_hallway", "day", "ding_dong" or "zap").
+   - Beats 2-3 (Wire & upstairs escalation): Splash/short triggers wiring up the facade toward the open upstairs window ("wire_pan_up" -> "window_flythrough", "upstairs_chime", "sound_waves" vfx).
    - Beats 4-6 (Cheeky intruder / sunny suburban perimeter escalation): A mischievous kid or neighbor dashes up onto the bright sunny porch ("day" lighting, "night_intruder_porch" or "porch_reveal", "intruder_run" action, "ding_dong" sfx), prompting cameras, steel bollards & laser/perimeter defense ("cctv_camera", "steel_bollards", "laser_fence").
-   - Beats 7-10 (Neighborhood chaos & aerial overkill): Road security booth & backed-up cars down the whole sunny avenue ("street_checkpoint" -> "traffic_jam_aerial", "security_booth", "traffic_backup"), roof radar truss with sweeping green beam, stadium floodlight towers, cooling tower & turbines ("aerial_neighborhood", "radar_dome", "floodlight_tower", "laser_scan" vfx).
-   - Beats 11-12+ (Concrete dome + Ironic Callback): Drop/clamp the giant concrete containment dome ("concrete_dome", "blast_doors", "dome_hatch", "heavy_thud"), then deliver a quiet ironic callback punchline ending with "Congratulations..." as everything settles ("dome_climax", "day" or warm sunny "sunset", "ding_dong" or "ding").
+   - Beats 7-9 (Neighborhood chaos & aerial overkill): Road security booth & backed-up cars down the whole sunny avenue ("street_checkpoint" -> "traffic_jam_aerial", "security_booth", "traffic_backup"), roof radar truss with sweeping green beam, stadium floodlight towers, cooling tower & turbines ("aerial_neighborhood", "radar_dome", "floodlight_tower", "laser_scan" vfx).
+   - Beats 10-11+ (Concrete dome + Ironic Seamless Loop): Clamp the giant concrete containment dome ("concrete_dome", "blast_doors", "dome_hatch", "heavy_thud"), then deliver a quiet ironic callback ending with "Congratulations..." phrased so the last words bridge smoothly right back into Beat 1 when looped ("dome_climax", "day" or warm sunny "sunset", "ding_dong" or "ding").
 5. Keep weather BRIGHT & SUNNY across the entire video: use "day" for Beats 1 through N-2, and ONLY "day" or warm golden sunny "sunset" for the final beats (never dark gloomy "night" fog).
 6. Props MUST be strictly chosen from ONLY this exact catalog (use exact snake_case spellings, introduce NEW props per beat without repeating earlier beats):
 {json.dumps(list(SUPPORTED_PROPS))}
@@ -315,25 +318,32 @@ def validate_and_normalize_script(payload: dict[str, Any], topic_data: dict[str,
     if normalized_beats[-1]["lighting"] == "night":
         normalized_beats[-1]["lighting"] = "sunset"
 
-    if total_words < 95 or total_words > 240:
+    if total_words < 90 or total_words > 240:
         raise ValueError(
-            f"Total narration word count ({total_words}) is out of target Shorts range (95-240 words)."
+            f"Total narration word count ({total_words}) is out of target Shorts range (90-240 words)."
         )
 
     title = _format_title(str(payload.get("youtube_title", "")), topic)
-    description = str(payload.get("youtube_description", "")).strip()
-    if not description:
-        description = f"Just a totally normal fix for {topic}.\n\n#Shorts #3DAnimation #NormalThings3D"
-    elif "#shorts" not in description.lower():
-        description = f"{description}\n\n#Shorts #NormalThings3D"
-
+    raw_description = str(payload.get("youtube_description", "")).strip()
     raw_tags = payload.get("youtube_tags", [])
     if not isinstance(raw_tags, list):
         raw_tags = []
-    tags = [str(t).strip().lstrip("#") for t in raw_tags if str(t).strip()][:15]
-    for base_tag in ("Shorts", "NormalThings3D", "3DAnimation", "Blender3D", "Comedy"):
-        if base_tag.lower() not in {t.lower() for t in tags}:
-            tags.append(base_tag)
+    cleaned_base = [str(t).strip().lstrip("#") for t in raw_tags if str(t).strip()]
+
+    # Enrich with high-velocity trending Shorts keywords & hashtags (with safe offline fallback)
+    use_live_trends = os.getenv("DISABLE_TREND_FETCH", "").strip().lower() != "true"
+    trend_meta = trending_tags.select_trending_metadata(
+        topic=topic,
+        base_tags=cleaned_base,
+        youtube_client=None,
+        enable_network=use_live_trends,
+    )
+    description = trending_tags.format_trending_description(
+        raw_description,
+        topic=topic,
+        hashtags=trend_meta["hashtags"],
+    )
+    tags = trend_meta["tags"]
 
     return {
         "topic": topic,
@@ -341,6 +351,8 @@ def validate_and_normalize_script(payload: dict[str, Any], topic_data: dict[str,
         "youtube_title": title,
         "youtube_description": description,
         "youtube_tags": tags[:15],
+        "youtube_hashtags": trend_meta["hashtags"],
+        "trending_source": trend_meta["source"],
         "total_words": total_words,
         "beats": normalized_beats,
     }

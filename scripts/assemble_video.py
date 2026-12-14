@@ -24,6 +24,42 @@ from typing import Any
 
 SFX_SAMPLE_RATE = 44100
 
+POWER_CAPTION_WORDS: frozenset[str] = frozenset(
+    {
+        "MISTAKE",
+        "WRONG",
+        "NEVER",
+        "CONCRETE",
+        "DOME",
+        "RADAR",
+        "LASER",
+        "LASERS",
+        "CHECKPOINT",
+        "SECURITY",
+        "TOWER",
+        "TRAFFIC",
+        "FLOODLIGHT",
+        "FLOODLIGHTS",
+        "ALARM",
+        "SIRENS",
+        "CONGRATULATIONS",
+        "LOCKDOWN",
+        "DRONE",
+        "DRONES",
+        "COOLING",
+        "BUNKER",
+        "BLAST",
+        "STOPPED",
+        "EXPLODED",
+        "SHORTS",
+        "BOLLARDS",
+        "TURBINE",
+        "TURBINES",
+        "FIXED",
+        "UPGRADE",
+    }
+)
+
 
 def _write_wav(path: str, samples: list[float], sr: int = SFX_SAMPLE_RATE) -> None:
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
@@ -191,6 +227,101 @@ def _synth_shutter(sr: int = SFX_SAMPLE_RATE) -> list[float]:
     return out
 
 
+def synthesize_comedy_bgm(
+    out_wav_path: str,
+    beats: list[dict[str, Any]],
+    script_beats: list[dict[str, Any]] | None = None,
+    total_duration: float = 45.0,
+    sr: int = SFX_SAMPLE_RATE,
+) -> str:
+    """Synthesize a 100% copyright-free 2-stage comedy marimba/tension BGM bed ducked under VO.
+
+    - Stage 1 (<48%): Bouncy cheeky comedy pizzicato/marimba groove + soft bass @ 126 BPM.
+    - Stage 2 (>=48%): Driving escalation bass pulse + percussive tick + subtle harmonic shimmer.
+    - Risers: 0.35s breath-whoosh sweep right before heavy_thud / alarm beats.
+    - Auto-ducking: Smoothly lowers gain to ~0.15 during speech and rises to ~0.34 in gaps.
+    """
+    dur = max(1.5, float(total_duration) + 0.35)
+    n = int(sr * dur)
+    speech_windows = [
+        (float(b.get("start", 0.0)), float(b.get("end", 0.0)))
+        for b in beats
+        if float(b.get("end", 0.0)) > float(b.get("start", 0.0))
+    ]
+    riser_targets: list[float] = []
+    if script_beats:
+        for i, sb in enumerate(script_beats):
+            if sb.get("sfx") in ("heavy_thud", "alarm") and i < len(beats):
+                t_st = float(beats[i].get("start", 0.0))
+                if t_st >= 0.45:
+                    riser_targets.append(t_st + 0.05)
+
+    split_t = dur * 0.48
+    step_sec = 60.0 / 126.0 / 2.0  # 8th-note grid (~0.238s)
+    # Cheeky C-major -> Am -> F -> G pizzicato motif (Hz)
+    motif_s1 = (523.25, 659.25, 783.99, 659.25, 587.33, 698.46, 880.00, 783.99, 523.25, 659.25, 587.33, 493.88)
+    bass_s1 = (130.81, 130.81, 110.00, 110.00, 174.61, 174.61, 196.00, 196.00)
+    # Driving escalation chromatic tension pattern
+    motif_s2 = (523.25, 622.25, 659.25, 783.99, 587.33, 698.46, 783.99, 987.77)
+    bass_s2 = (130.81, 130.81, 146.83, 155.56, 174.61, 174.61, 196.00, 207.65)
+
+    rng = random.Random(2026)
+    samples = [0.0] * n
+    w_idx = 0
+    num_w = len(speech_windows)
+    env_gain = 0.24
+    duck_alpha = 1.0 - math.exp(-1.0 / (0.045 * sr))  # 45ms smooth ducking ramp
+
+    for i in range(n):
+        t = i / sr
+        step_idx = int(t / step_sec)
+        dt = t - step_idx * step_sec
+
+        # Advance active speech window pointer monotonically
+        while w_idx < num_w and t > speech_windows[w_idx][1] + 0.03:
+            w_idx += 1
+        in_speech = w_idx < num_w and (speech_windows[w_idx][0] - 0.02) <= t <= (speech_windows[w_idx][1] + 0.02)
+        target_gain = 0.145 if in_speech else 0.34
+        env_gain += (target_gain - env_gain) * duck_alpha
+
+        # Master intro/outro fade
+        master_env = min(1.0, t / 0.12) * min(1.0, max(0.0, (dur - t) / 0.22))
+
+        if t < split_t:
+            f_mel = motif_s1[step_idx % len(motif_s1)]
+            f_bass = bass_s1[(step_idx // 2) % len(bass_s1)]
+            pluck = (
+                0.55 * math.sin(math.tau * f_mel * dt) + 0.20 * math.sin(math.tau * (f_mel * 2.0) * dt)
+            ) * math.exp(-16.0 * dt)
+            bass = (0.65 * math.sin(math.tau * f_bass * dt)) * math.exp(-7.5 * (t % (step_sec * 2.0)))
+            tick = 0.12 * rng.uniform(-1.0, 1.0) * math.exp(-85.0 * dt) if step_idx % 2 == 1 else 0.0
+            raw = 0.48 * pluck + 0.42 * bass + tick
+        else:
+            f_mel = motif_s2[step_idx % len(motif_s2)]
+            f_bass = bass_s2[(step_idx // 2) % len(bass_s2)]
+            pluck = (
+                0.52 * math.sin(math.tau * f_mel * dt) + 0.24 * math.sin(math.tau * (f_mel * 1.5) * dt)
+            ) * math.exp(-20.0 * dt)
+            # Driving 8th-note bass pulse
+            bass = (0.72 * math.sin(math.tau * f_bass * dt) + 0.22 * math.sin(math.tau * f_bass * 2.0 * dt)) * math.exp(-11.0 * dt)
+            tick = 0.20 * rng.uniform(-1.0, 1.0) * math.exp(-110.0 * dt)
+            raw = 0.44 * pluck + 0.50 * bass + tick
+
+        # Subtle pre-impact riser before heavy_thud / alarm beats
+        riser = 0.0
+        for rt in riser_targets:
+            rem = rt - t
+            if 0.0 <= rem <= 0.36:
+                u = 1.0 - (rem / 0.36)
+                riser_f = 220.0 + 760.0 * (u ** 1.7)
+                riser += (0.28 * math.sin(math.tau * riser_f * t) + 0.25 * rng.uniform(-1.0, 1.0)) * (u ** 1.5)
+
+        samples[i] = (raw * env_gain + riser * 0.45) * master_env
+
+    _write_wav(out_wav_path, samples, sr=sr)
+    return out_wav_path
+
+
 def synthesize_all_sfx(sfx_dir: str) -> dict[str, str]:
     builders = {
         "pop": _synth_pop,
@@ -219,13 +350,23 @@ def _ass_timestamp(sec: float) -> str:
     return f"{h}:{m:02d}:{s:05.2f}"
 
 
+def _is_power_caption_word(word: str) -> bool:
+    stripped = "".join(ch for ch in word if ch.isalnum() or ch in ("$", "%", "!")).upper()
+    core = stripped.rstrip("!")
+    if not core:
+        return False
+    if any(ch.isdigit() for ch in core) or "$" in word or "!" in word:
+        return True
+    return core in POWER_CAPTION_WORDS
+
+
 def generate_ass_captions(
     timing_data: dict[str, Any] | list[dict[str, Any]],
     out_ass_path: str,
     width: int = 1080,
     height: int = 1920,
 ) -> int:
-    """Create bold centered 1-word white ASS captions with thick black outline (zero watermark)."""
+    """Create bold centered 1-word white ASS captions with yellow power-word accents (zero watermark)."""
     beats = timing_data["beats"] if isinstance(timing_data, dict) else timing_data
     font_name = os.getenv("CAPTION_FONT", "DejaVu Sans")
     font_size = 102
@@ -268,11 +409,15 @@ def generate_ass_captions(
             en = min(next_st - 0.01, max(en, min(next_st - 0.01, en + 0.12)))
             en = max(st + 0.08, en)
         else:
-            en = en + 0.25
+            en = en + 0.16
 
         # Escape ASS braces if any appear in narration text
         safe_txt = text.replace("{", "(").replace("}", ")")
-        pop_tag = r"{\fscx108\fscy108\t(0,65,\fscx100\fscy100)}"
+        if _is_power_caption_word(safe_txt):
+            # Bright punchy yellow (&H0000E6FF BGR) + bolder pop scale for key escalation words
+            pop_tag = r"{\c&H0000E6FF&\fscx114\fscy114\t(0,75,\fscx103\fscy103)}"
+        else:
+            pop_tag = r"{\fscx108\fscy108\t(0,65,\fscx100\fscy100)}"
         events.append(
             f"Dialogue: 0,{_ass_timestamp(st)},{_ass_timestamp(en)},Cap,,0,0,0,,{pop_tag}{safe_txt}"
         )
@@ -371,11 +516,25 @@ def assemble_video(
 
     t_beats = timing["beats"] if isinstance(timing, dict) else timing
     s_beats = script["beats"]
+    total_dur = (
+        float(timing.get("total_duration", t_beats[-1]["end"] if t_beats else 40.0))
+        if isinstance(timing, dict)
+        else float(t_beats[-1]["end"] if t_beats else 40.0)
+    )
+    vo_dir = os.path.dirname(os.path.abspath(vo_path)) or "audio"
+    bgm_path = os.path.join(vo_dir, "bgm.wav")
+    synthesize_comedy_bgm(bgm_path, t_beats, s_beats, total_duration=total_dur)
 
-    inputs = [*video_input_args, "-i", os.path.abspath(vo_path)]
-    filter_parts: list[str] = ["[1:a]volume=1.0[vo]"]
-    mix_labels: list[str] = ["[vo]"]
-    input_idx = 2
+    inputs = [
+        *video_input_args,
+        "-i",
+        os.path.abspath(vo_path),
+        "-i",
+        os.path.abspath(bgm_path),
+    ]
+    filter_parts: list[str] = ["[1:a]volume=1.0[vo]", "[2:a]volume=0.82[bgm]"]
+    mix_labels: list[str] = ["[vo]", "[bgm]"]
+    input_idx = 3
 
     sfx_volumes = {
         "pop": 0.45,
@@ -407,7 +566,7 @@ def assemble_video(
 
     mix_expr = (
         f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:normalize=0:duration=first,"
-        f"aformat=sample_rates=44100:channel_layouts=stereo,apad=pad_dur=0.5,alimiter=limit=0.94[aout]"
+        f"aformat=sample_rates=44100:channel_layouts=stereo,alimiter=limit=0.94[aout]"
     )
     filter_parts.append(mix_expr)
     filter_complex = ";".join(filter_parts)

@@ -3,10 +3,11 @@ name: Normal Things 3D - Daily Shorts Pipeline
 
 on:
   schedule:
-    # Slot 1: 9:00 AM EST (14:00 UTC) / 7:30 PM IST
-    - cron: "0 14 * * *"
-    # Slot 2: 5:00 PM EST (22:00 UTC) / 3:30 AM IST (8-hour gap to prevent viewer clash)
-    - cron: "0 22 * * *"
+    # Trigger 35 min before peak hours (accounting for ~25-30 min render/assembly time)
+    # Slot 1: 13:25 UTC -> uploads right at 14:00 UTC (9:00 AM EST / 7:30 PM IST) peak
+    - cron: "25 13 * * *"
+    # Slot 2: 21:25 UTC -> uploads right at 22:00 UTC (5:00 PM EST) US prime peak (8h gap)
+    - cron: "25 21 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -74,13 +75,13 @@ jobs:
 
       - name: Verify Python syntax
         run: |
-          python -m py_compile orchestrate.py scripts/sheets_client.py scripts/generate_script.py scripts/generate_voice.py scripts/build_scene.py scripts/assemble_video.py scripts/upload_youtube.py skills/blender-story-shorts/scripts/kit.py skills/blender-story-shorts/scripts/rig.py
+          python -m py_compile orchestrate.py scripts/sheets_client.py scripts/generate_script.py scripts/generate_voice.py scripts/build_scene.py scripts/assemble_video.py scripts/upload_youtube.py scripts/trending_tags.py scripts/peak_tracker.py skills/blender-story-shorts/scripts/kit.py skills/blender-story-shorts/scripts/rig.py
 
       - name: Prepare topic, script, and voiceover
         id: prep
         env:
           PYTHONUNBUFFERED: "1"
-          RUN_SLOT: ${{ github.event.schedule == '0 14 * * *' && 'slot1_0900est' || 'slot2_1700est' }}
+          RUN_SLOT: ${{ github.event.schedule == '25 13 * * *' && 'slot1_0900est' || 'slot2_1700est' }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'true' || 'false' }}
           TOPIC_OVERRIDE: ${{ inputs.topic_override || '' }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
