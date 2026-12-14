@@ -1,0 +1,7 @@
+google-genai>=1.0.0
+edge-tts>=7.0.0
+gspread>=6.0.0
+google-auth>=2.29.0
+google-auth-oauthlib>=1.2.0
+google-api-python-client>=2.130.0
+python-dotenv>=1.0.0

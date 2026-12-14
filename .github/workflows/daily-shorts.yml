@@ -1,0 +1,276 @@
+# Path: .github/workflows/daily-shorts.yml
+name: Normal Things 3D - Daily Shorts Pipeline
+
+on:
+  schedule:
+    # Slot 1: 9:00 AM EST (14:00 UTC) / 7:30 PM IST
+    - cron: "0 14 * * *"
+    # Slot 2: 5:00 PM EST (22:00 UTC) / 3:30 AM IST (8-hour gap to prevent viewer clash)
+    - cron: "0 22 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run (skip YouTube upload and Google Sheet writes)"
+        type: boolean
+        required: true
+        default: false
+      privacy_status:
+        description: "YouTube video privacy status"
+        type: choice
+        required: true
+        default: "public"
+        options:
+          - public
+          - unlisted
+          - private
+      topic_override:
+        description: "Optional topic or Sr. No. override"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      beat_count: ${{ steps.prep.outputs.beat_count }}
+      chunk_count: ${{ steps.prep.outputs.chunk_count }}
+      chunk_ids: ${{ steps.prep.outputs.chunk_ids }}
+      run_slot: ${{ steps.prep.outputs.run_slot }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Verify Python syntax
+        run: |
+          python -m py_compile orchestrate.py scripts/sheets_client.py scripts/generate_script.py scripts/generate_voice.py scripts/build_scene.py scripts/assemble_video.py scripts/upload_youtube.py skills/blender-story-shorts/scripts/kit.py skills/blender-story-shorts/scripts/rig.py
+
+      - name: Prepare topic, script, and voiceover
+        id: prep
+        env:
+          PYTHONUNBUFFERED: "1"
+          RUN_SLOT: ${{ github.event.schedule == '0 14 * * *' && 'slot1_0900est' || 'slot2_1700est' }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'true' || 'false' }}
+          TOPIC_OVERRIDE: ${{ inputs.topic_override || '' }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          SHORTS_SHEET_ID: ${{ secrets.SHORTS_SHEET_ID || vars.SHORTS_SHEET_ID }}
+          SHORTS_SHEET_TAB: ${{ vars.SHORTS_SHEET_TAB || secrets.SHORTS_SHEET_TAB || 'Shorts Topics' }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          python orchestrate.py --mode prepare
+
+      - name: Upload prepared script and voiceover artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: pipeline-prep-${{ github.run_id }}
+          retention-days: 1
+          path: |
+            data/topic.json
+            data/script.json
+            data/vo_timing.json
+            data/chunk_manifest.json
+            audio/vo.mp3
+
+  render-chunks:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        chunk_id: ${{ fromJSON(needs.prepare.outputs.chunk_ids || '[1,2,3,4,5,6,7,8,9,10]') }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download prepared script and voiceover
+        uses: actions/download-artifact@v4
+        with:
+          name: pipeline-prep-${{ github.run_id }}
+          path: .
+
+      - name: Install Blender system dependencies (FFmpeg, Xvfb, Mesa llvmpipe)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ffmpeg \
+            xvfb \
+            libx11-6 \
+            libxi6 \
+            libxxf86vm1 \
+            libxfixes3 \
+            libxrender1 \
+            libgl1 \
+            libgl1-mesa-dri \
+            libegl1 \
+            libglu1-mesa \
+            libsm6 \
+            libice6 \
+            libxkbcommon0 \
+            libxkbcommon-x11-0 \
+            libfontconfig1 \
+            mesa-utils \
+            ca-certificates \
+            curl \
+            xz-utils
+
+      - name: Cache Blender 4.2.3 LTS
+        uses: actions/cache@v4
+        with:
+          path: ~/blender-cache
+          key: blender-4.2.3-linux-x64-v1
+
+      - name: Install Blender 4.2.3 LTS
+        run: |
+          BLENDER_DIR="$HOME/blender-cache/blender-4.2.3-linux-x64"
+          if [ ! -x "$BLENDER_DIR/blender" ]; then
+            mkdir -p "$HOME/blender-cache"
+            curl -fSL "https://download.blender.org/release/Blender4.2/blender-4.2.3-linux-x64.tar.xz" -o /tmp/blender.tar.xz
+            tar -xJf /tmp/blender.tar.xz -C "$HOME/blender-cache"
+            rm -f /tmp/blender.tar.xz
+          fi
+          echo "$BLENDER_DIR" >> "$GITHUB_PATH"
+          echo "BLENDER_BIN=$BLENDER_DIR/blender" >> "$GITHUB_ENV"
+          chmod +x "$BLENDER_DIR/blender"
+          "$BLENDER_DIR/blender" --version
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Render 3D chunk ${{ matrix.chunk_id }} / ${{ needs.prepare.outputs.chunk_count }}
+        env:
+          PYTHONUNBUFFERED: "1"
+          RUN_SLOT: ${{ needs.prepare.outputs.run_slot }}
+          CHUNK_ID: ${{ matrix.chunk_id }}
+          CHUNK_INDEX: ${{ matrix.chunk_id }}
+          RENDER_ENGINE_OVERRIDE: ${{ vars.RENDER_ENGINE_OVERRIDE || 'BLENDER_EEVEE_NEXT' }}
+        run: |
+          mkdir -p output/frames output/logs
+          python orchestrate.py --mode render-chunk --chunk-id ${{ matrix.chunk_id }}
+
+      - name: Upload chunk frames
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chunk-frames-${{ github.run_id }}-${{ matrix.chunk_id }}
+          if-no-files-found: ignore
+          retention-days: 1
+          path: output/frames/f_*.png
+
+      - name: Upload peak thumbnail if produced
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chunk-thumb-${{ github.run_id }}-${{ matrix.chunk_id }}
+          if-no-files-found: ignore
+          retention-days: 1
+          path: output/thumbnail.jpg
+
+  assemble-and-publish:
+    needs: [prepare, render-chunks]
+    if: always() && needs.prepare.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download prepared script and voiceover
+        uses: actions/download-artifact@v4
+        with:
+          name: pipeline-prep-${{ github.run_id }}
+          path: .
+
+      - name: Install FFmpeg and caption fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ffmpeg \
+            fonts-dejavu-core \
+            fonts-liberation
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Download all rendered frame chunks
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: chunk-frames-${{ github.run_id }}-*
+          path: output/chunks_raw
+          merge-multiple: true
+
+      - name: Collect all downloaded PNG frames into output/frames
+        run: |
+          mkdir -p output/frames
+          find output/chunks_raw -type f -name 'f_*.png' -exec cp -f {} output/frames/ \;
+          echo "Collected PNG count: $(ls -1 output/frames/f_*.png 2>/dev/null | wc -l)"
+
+      - name: Download peak thumbnail
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: chunk-thumb-${{ github.run_id }}-*
+          path: output
+          merge-multiple: true
+
+      - name: Verify chunk frames and update sheet status on genuine failure
+        env:
+          PYTHONUNBUFFERED: "1"
+          RUN_SLOT: ${{ needs.prepare.outputs.run_slot }}
+          MATRIX_RESULT: ${{ needs.render-chunks.result }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'true' || 'false' }}
+          SHORTS_SHEET_ID: ${{ secrets.SHORTS_SHEET_ID || vars.SHORTS_SHEET_ID }}
+          SHORTS_SHEET_TAB: ${{ vars.SHORTS_SHEET_TAB || secrets.SHORTS_SHEET_TAB || 'Shorts Topics' }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          python orchestrate.py --mode check-chunks
+
+      - name: Assemble 30fps->60fps 1080x1920 Short, burn captions, and publish
+        env:
+          PYTHONUNBUFFERED: "1"
+          RUN_SLOT: ${{ needs.prepare.outputs.run_slot }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'true' || 'false' }}
+          PRIVACY_STATUS: ${{ inputs.privacy_status || 'public' }}
+          SHORTS_SHEET_ID: ${{ secrets.SHORTS_SHEET_ID || vars.SHORTS_SHEET_ID }}
+          SHORTS_SHEET_TAB: ${{ vars.SHORTS_SHEET_TAB || secrets.SHORTS_SHEET_TAB || 'Shorts Topics' }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
+          EXPECTED_CHANNEL_NAME: ${{ vars.EXPECTED_CHANNEL_NAME || 'Normal Things 3D' }}
+        run: |
+          python orchestrate.py --mode assemble

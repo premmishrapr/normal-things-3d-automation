@@ -1,0 +1,7 @@
+{"music": [{"file": "audio/music_a.mp3", "start": 0, "end": 30.0, "volume": 0.20},
+           {"file": "audio/music_b.mp3", "start": 28.6, "end": 49.6, "volume": 0.24}],
+ "sfx": [{"file": "audio/sfx_whoosh_a.mp3", "t": 6.90, "volume": 0.7}, {"file": "audio/sfx_number_a.mp3", "t": 7.02, "volume": 0.5},
+         {"file": "audio/sfx_number_b.mp3", "t": 9.30, "volume": 0.5}, {"file": "audio/sfx_whoosh_b.mp3", "t": 11.50, "volume": 0.6},
+         {"file": "audio/sfx_whoosh_a.mp3", "t": 12.95, "volume": 0.6}, {"file": "audio/sfx_number_a.mp3", "t": 13.05, "volume": 0.45},
+         {"file": "audio/sfx_whoosh_b.mp3", "t": 27.55, "volume": 0.5}, {"file": "audio/sfx_whoosh_a.mp3", "t": 36.40, "volume": 0.9},
+         {"file": "audio/sfx_number_b.mp3", "t": 36.55, "volume": 0.8}, {"file": "audio/sfx_number_a.mp3", "t": 38.85, "volume": 0.6}]}
