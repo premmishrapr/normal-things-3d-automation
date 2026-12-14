@@ -49,7 +49,14 @@ def _build_youtube_client() -> Any:
         client_id=client_id,
         client_secret=client_secret,
     )
-    creds.refresh(Request())
+    try:
+        creds.refresh(Request())
+    except Exception as exc:
+        msg = str(exc)
+        for secret_val in (client_id, client_secret, refresh_token):
+            if secret_val and len(secret_val) >= 6:
+                msg = msg.replace(secret_val, "[REDACTED]")
+        raise RuntimeError(f"YouTube OAuth token refresh failed: {msg}") from None
     return build("youtube", "v3", credentials=creds, cache_discovery=False)
 
 
@@ -63,14 +70,15 @@ def verify_target_channel(youtube: Any, expected_name: str) -> str:
         )
 
     channel = items[0]
-    channel_id = channel.get("id", "unknown")
+    channel_id = str(channel.get("id", "unknown"))
+    masked_id = f"{channel_id[:4]}...{channel_id[-4:]}" if len(channel_id) > 10 else channel_id
     actual_title = str(channel.get("snippet", {}).get("title", "")).strip()
-    print(f"[youtube] Authenticated channel: '{actual_title}' (ID: {channel_id})", flush=True)
+    print(f"[youtube] Authenticated channel: '{actual_title}' (ID: {masked_id})", flush=True)
 
     if actual_title.lower() != expected_name.strip().lower():
         raise RuntimeError(
             f"Channel mismatch! Expected '{expected_name}', but authenticated as "
-            f"'{actual_title}' ({channel_id}). Aborting upload to prevent posting to the wrong channel."
+            f"'{actual_title}' ({masked_id}). Aborting upload to prevent posting to the wrong channel."
         )
     return actual_title
 

@@ -11,15 +11,17 @@
 5. **Chunk Stitching, 60 FPS Motion Interpolation & HD Grade** (`scripts/assemble_video.py`): Stitches rendered `30 FPS` chunk frames from `output/frames/`, applies FFmpeg motion-compensated interpolation (`minterpolate`) to `60 FPS`, Lanczos-upscales `540x960` -> `1080x1920` with `unsharp` detail sharpening and vibrant color grade, mixes `audio/vo.mp3` + procedural SFX, and burns centered 1-word bold white captions into `output/short.mp4` (no watermark).
 6. **YouTube Uploader** (`scripts/upload_youtube.py`): Verifies authenticated channel matches `EXPECTED_CHANNEL_NAME` (`Normal Things 3D`) before uploading `output/short.mp4` and `output/thumbnail.jpg`.
 
-## Required GitHub Secrets
+## Required GitHub Secrets (Public-Safe)
 
-- `SHORTS_SHEET_ID` (your Google Spreadsheet ID — store strictly as a secret, never commit in code)
+Store all of these under **Settings → Secrets and variables → Actions → Repository secrets** (never in Repository variables or source code) so values stay encrypted and automatically masked in public workflow logs:
+
+- `SHORTS_SHEET_ID` (your Google Spreadsheet ID — store strictly as a secret)
 - `GEMINI_API_KEY`
 - `GOOGLE_SERVICE_ACCOUNT_JSON`
 - `GOOGLE_CLIENT_ID`
 - `GOOGLE_CLIENT_SECRET`
 - `GOOGLE_REFRESH_TOKEN`
 
-Optional repository variables/secrets:
+Optional non-secret repository variables:
 - `SHORTS_SHEET_TAB` (defaults to `Shorts Topics`)
 - `EXPECTED_CHANNEL_NAME` (defaults to `Normal Things 3D`)

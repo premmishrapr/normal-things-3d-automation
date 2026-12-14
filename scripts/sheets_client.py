@@ -92,6 +92,13 @@ def _normalize(text: str) -> str:
     return " ".join(text.strip().lower().split())
 
 
+def _redact_sheet_id(msg: str, sheet_id: str) -> str:
+    """Scrub raw spreadsheet IDs so error logs remain safe on public repositories."""
+    if not sheet_id or len(sheet_id) < 6:
+        return msg
+    return msg.replace(sheet_id, "[REDACTED_SHEET_ID]")
+
+
 def find_header_row(rows: list[list[str]]) -> tuple[int, dict[str, int]]:
     """Scan all rows to locate the header row containing 'Topic / Everyday Object' and 'Status'.
 
@@ -144,11 +151,16 @@ class SheetsClient:
             return self._worksheet
         if not self.sheet_id:
             raise RuntimeError("SHORTS_SHEET_ID environment variable or GitHub Secret is required.")
-        info = _load_service_account_info()
-        creds = Credentials.from_service_account_info(info, scopes=SCOPES)
-        client = gspread.authorize(creds)
-        spreadsheet = client.open_by_key(self.sheet_id)
-        self._worksheet = spreadsheet.worksheet(self.sheet_tab)
+        try:
+            info = _load_service_account_info()
+            creds = Credentials.from_service_account_info(info, scopes=SCOPES)
+            client = gspread.authorize(creds)
+            spreadsheet = client.open_by_key(self.sheet_id)
+            self._worksheet = spreadsheet.worksheet(self.sheet_tab)
+        except Exception as exc:
+            raise RuntimeError(
+                _redact_sheet_id(f"Google Sheets connection failed: {exc}", self.sheet_id)
+            ) from None
         return self._worksheet
 
     def select_topic(self, topic_override: str | None = None) -> TopicSelection:
@@ -170,7 +182,12 @@ class SheetsClient:
             )
 
         ws = self.connect()
-        rows = ws.get_all_values()
+        try:
+            rows = ws.get_all_values()
+        except Exception as exc:
+            raise RuntimeError(
+                _redact_sheet_id(f"Failed reading Google Sheet rows: {exc}", self.sheet_id)
+            ) from None
         header_row_idx, col_map = find_header_row(rows)
 
         if override:
@@ -242,7 +259,15 @@ class SheetsClient:
             batch_data.append({"range": a1, "values": [[value]]})
 
         if batch_data:
-            ws.batch_update(batch_data, value_input_option="USER_ENTERED")
+            try:
+                ws.batch_update(batch_data, value_input_option="USER_ENTERED")
+            except Exception as exc:
+                raise RuntimeError(
+                    _redact_sheet_id(
+                        f"Failed updating Google Sheet row {selection.row_index}: {exc}",
+                        self.sheet_id,
+                    )
+                ) from None
             print(f"[sheets] Updated row {selection.row_index}: {updates}", flush=True)
 
     def mark_in_progress(self, selection: TopicSelection) -> None:

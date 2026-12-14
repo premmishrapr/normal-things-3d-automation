@@ -346,6 +346,16 @@ def validate_and_normalize_script(payload: dict[str, Any], topic_data: dict[str,
     }
 
 
+def _redact_secrets(text: str, api_key: str = "") -> str:
+    """Redact API keys or query credentials from error output on public runners."""
+    cleaned = str(text)
+    if api_key and len(api_key) >= 6:
+        cleaned = cleaned.replace(api_key, "[REDACTED]")
+    cleaned = re.sub(r"AIza[0-9A-Za-z_-]{20,}", "[REDACTED_API_KEY]", cleaned)
+    cleaned = re.sub(r"([?&]key=)[^&\s]+", r"\1[REDACTED]", cleaned)
+    return cleaned
+
+
 def _should_fallback_immediately(exc: Exception) -> bool:
     code = getattr(exc, "code", None)
     if code in (400, 403, 404, 429):
@@ -410,18 +420,19 @@ def generate_script(
                 )
                 return validated
             except Exception as exc:
-                last_error = exc
+                safe_exc_msg = _redact_secrets(str(exc), api_key)
+                last_error = RuntimeError(safe_exc_msg)
                 code = getattr(exc, "code", None)
                 if _should_fallback_immediately(exc):
                     target_msg = f"falling back to '{next_model}'" if next_model else "no fallback models remaining"
                     print(
                         f"[script] Model '{model_name}' unavailable/quota error "
-                        f"(code={code}): {exc} -> {target_msg}",
+                        f"(code={code}): {safe_exc_msg} -> {target_msg}",
                         flush=True,
                     )
                     break
                 print(
-                    f"[script] {model_name} attempt {attempt}/{MAX_RETRIES_PER_MODEL} failed: {exc}",
+                    f"[script] {model_name} attempt {attempt}/{MAX_RETRIES_PER_MODEL} failed: {safe_exc_msg}",
                     flush=True,
                 )
                 if attempt < MAX_RETRIES_PER_MODEL:

@@ -45,6 +45,16 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Mask sensitive sheet identifier in public logs
+        env:
+          SHORTS_SHEET_ID: ${{ secrets.SHORTS_SHEET_ID || vars.SHORTS_SHEET_ID }}
+        run: |
+          if [ -n "$SHORTS_SHEET_ID" ]; then
+            echo "::add-mask::$SHORTS_SHEET_ID"
+          fi
 
       - name: Install FFmpeg
         run: |
@@ -104,6 +114,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Download prepared script and voiceover
         uses: actions/download-artifact@v4
@@ -170,7 +182,7 @@ jobs:
           RENDER_ENGINE_OVERRIDE: ${{ vars.RENDER_ENGINE_OVERRIDE || 'BLENDER_EEVEE_NEXT' }}
         run: |
           mkdir -p output/frames output/logs
-          python orchestrate.py --mode render-chunk --chunk-id ${{ matrix.chunk_id }}
+          python orchestrate.py --mode render-chunk --chunk-id "$CHUNK_ID"
 
       - name: Upload chunk frames
         if: always()
@@ -199,6 +211,16 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Mask sensitive sheet identifier in public logs
+        env:
+          SHORTS_SHEET_ID: ${{ secrets.SHORTS_SHEET_ID || vars.SHORTS_SHEET_ID }}
+        run: |
+          if [ -n "$SHORTS_SHEET_ID" ]; then
+            echo "::add-mask::$SHORTS_SHEET_ID"
+          fi
 
       - name: Download prepared script and voiceover
         uses: actions/download-artifact@v4

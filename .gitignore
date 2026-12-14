@@ -17,7 +17,12 @@ get_refresh_token.py
 client_secret*.json
 *credentials*.json
 *token*.json
+*secret*.json
+*oauth*.json
+.secrets*
 *.key
 *.pem
+*.pfx
+*.p12
 *.log
 *.mp4
