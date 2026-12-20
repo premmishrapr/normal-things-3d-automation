@@ -154,7 +154,7 @@ HARD CONSTRAINTS:
   "beats": [
     {{
       "beat_index": 1,
-      "narration": "string (8-14 words, punchy deadpan second-person 'you', no emojis/stage directions; Beat 1 MUST start with a <= 7 word scroll-stop hook!)",
+      "narration": "string (8-14 words, punchy deadpan second-person 'you', no emojis/stage directions; Beat 1 MUST start mid-chaos or with an immediate absurd high-stakes consequence!)",
       "camera_shot": "interior_hallway | interior_closeup | wire_pan_up | window_flythrough | porch_reveal | night_intruder_porch | street_checkpoint | traffic_jam_aerial | aerial_neighborhood | dome_climax",
       "lighting": "day | sunset | night",
       "sfx": "pop | ding_dong | ding | rain | zap | drill | shutter | alarm | heavy_thud",
@@ -167,7 +167,7 @@ HARD CONSTRAINTS:
 2. Beat count MUST be between 10 and 12 beats (prefer 10–11 tight beats).
 3. Total narration word count across all beats MUST be between 105 and 145 words so the finished Short hits the viral 38–48 second retention & replay sweet spot.
 4. Pacing & cinematography arc (SUNNY, CLEAR DAYLIGHT + HOOK + SEAMLESS LOOP):
-   - Beat 1 (0–2s SCROLL-STOP HOOK inside doorway): Open immediately with a shock/mistake curiosity hook in <= 7 words ("You silenced a dripping tap. Big mistake.") with instant action ("interior_hallway", "day", "ding_dong" or "zap").
+   - Beat 1 (0–2s MID-CHAOS HOOK): NEVER open with a mundane setup like "I tried to fix one squeaky floorboard." Start IMMEDIATELY mid-chaos or with an absurd high-stakes consequence (e.g., "Fixing one squeaky floorboard accidentally collapsed your entire house—" or "Never pull up a loose floorboard at 2 AM unless you want a concrete bunker."). Use a dramatic camera angle ("low_angle_push" or "interior_closeup", "day", "pop" or "zap").
    - Beats 2-3 (Wire & upstairs escalation): Splash/short triggers wiring up the facade toward the open upstairs window ("wire_pan_up" -> "window_flythrough", "upstairs_chime", "sound_waves" vfx).
    - Beats 4-6 (Cheeky intruder / sunny suburban perimeter escalation): A mischievous kid or neighbor dashes up onto the bright sunny porch ("day" lighting, "night_intruder_porch" or "porch_reveal", "intruder_run" action, "ding_dong" sfx), prompting cameras, steel bollards & laser/perimeter defense ("cctv_camera", "steel_bollards", "laser_fence").
    - Beats 7-9 (Neighborhood chaos & aerial overkill): Road security booth & backed-up cars down the whole sunny avenue ("street_checkpoint" -> "traffic_jam_aerial", "security_booth", "traffic_backup"), roof radar truss with sweeping green beam, stadium floodlight towers, cooling tower & turbines ("aerial_neighborhood", "radar_dome", "floodlight_tower", "laser_scan" vfx).
@@ -233,7 +233,7 @@ def validate_and_normalize_script(payload: dict[str, Any], topic_data: dict[str,
         if idx == len(raw_beats):
             default_shot = "dome_climax"
         elif idx == 1:
-            default_shot = "interior_hallway"
+            default_shot = "low_angle_push"
         elif idx == 2:
             default_shot = "wire_pan_up"
         elif idx == 3:

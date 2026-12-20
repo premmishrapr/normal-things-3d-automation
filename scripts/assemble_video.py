@@ -322,9 +322,29 @@ def synthesize_comedy_bgm(
     return out_wav_path
 
 
+def _synth_hook_hit(sr: int = SFX_SAMPLE_RATE) -> list[float]:
+    """Crisp 0.24s whoosh + pop impact hit for Frame 1 (0.00s)."""
+    dur = 0.24
+    n = int(sr * dur)
+    rng = random.Random(101)
+    phase = 0.0
+    out = []
+    for i in range(n):
+        t = i / sr
+        u = i / n
+        freq = 220.0 + 980.0 * (u ** 0.55)
+        phase += math.tau * freq / sr
+        pop_tone = math.sin(phase) * math.exp(-14.0 * u)
+        whoosh = 0.42 * rng.uniform(-1.0, 1.0) * math.sin(math.pi * min(1.0, u * 1.4)) * math.exp(-8.0 * u)
+        env = min(1.0, t / 0.004)
+        out.append((pop_tone + whoosh) * env)
+    return out
+
+
 def synthesize_all_sfx(sfx_dir: str) -> dict[str, str]:
     builders = {
         "pop": _synth_pop,
+        "hook_hit": _synth_hook_hit,
         "ding_dong": _synth_ding_dong,
         "ding": _synth_ding,
         "rain": _synth_rain,
@@ -428,7 +448,9 @@ def generate_ass_captions(
         f"Style: Cap,{font_name},{font_size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,"
         f"1,0,0,0,100,100,1,0,1,{outline_px},{shadow_px},2,70,70,{margin_v},1\n"
         f"Style: CostHud,{font_name},46,&H00FFFFFF,&H00FFFFFF,&H00000000,&H99000000,"
-        f"1,0,0,0,100,100,1,0,1,7,2,8,40,40,145,1\n\n"
+        f"1,0,0,0,100,100,1,0,1,7,2,8,40,40,145,1\n"
+        f"Style: HookFlash,{font_name},74,&H0000E6FF,&H0000E6FF,&H00000000,&H99000000,"
+        f"1,0,0,0,100,100,1,0,1,10,3,8,60,60,305,1\n\n"
         "[Events]\n"
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     )
@@ -444,6 +466,21 @@ def generate_ass_captions(
             chunks.append((s_t, e_t, word.upper()))
 
     events: list[str] = []
+    # Bold 2-4 word Frame-1 curiosity headline flash (0.00s - 2.00s, instant pop, upper-middle safe zone)
+    raw_hook_src = str(
+        (script_data or {}).get("youtube_title")
+        or (beats[0].get("text") if beats else "")
+        or "BIGGEST MISTAKE!"
+    )
+    hook_clean = " ".join(w for w in raw_hook_src.replace("#Shorts", "").replace("#shorts", "").split() if w)
+    hook_words = [w.strip(".,:;\"'") for w in hook_clean.split() if w.strip(".,:;\"'")][:4]
+    if len(hook_words) < 2:
+        hook_words = ["BIGGEST", "MISTAKE", "EVER!"]
+    hook_txt = " ".join(hook_words).upper().replace("{", "(").replace("}", ")")
+    events.append(
+        rf"Dialogue: 2,0:00:00.00,0:00:02.00,HookFlash,,0,0,0,,{{\fscx118\fscy118\t(0,85,\fscx100\fscy100)}}{hook_txt}"
+    )
+
     # Top-center Project Cost Counter escalating beat-by-beat (safe clear of notches & bottom UI)
     total_dur = (
         float(timing_data.get("total_duration", beats[-1].get("end", 4.0) if beats else 4.0))
@@ -616,13 +653,19 @@ def assemble_video(
         "heavy_thud": 0.58,
     }
 
+    # Frame-1 (0.00s) attention-grabbing SFX punch
+    inputs += ["-i", os.path.abspath(sfx_paths["hook_hit"])]
+    filter_parts.append(f"[{input_idx}:a]adelay=0:all=1,volume=0.55[shook]")
+    mix_labels.append("[shook]")
+    input_idx += 1
+
     for i, sb in enumerate(s_beats):
         tb = t_beats[i] if i < len(t_beats) else t_beats[-1]
         sfx_name = sb.get("sfx", "pop")
         wav = sfx_paths.get(sfx_name, sfx_paths["pop"])
         t_start = float(tb["start"])
-        # Align heavy drop thud with prop impact (~0.28s after beat start)
-        delay_sec = t_start + (0.28 if sfx_name == "heavy_thud" else 0.02)
+        # Start Beat 1 SFX immediately at 0.00s; align heavy drop thud on later beats
+        delay_sec = 0.0 if i == 0 else t_start + (0.28 if sfx_name == "heavy_thud" else 0.02)
         delay_ms = max(0, int(round(delay_sec * 1000)))
         vol = sfx_volumes.get(sfx_name, 0.42)
 
@@ -653,9 +696,11 @@ def assemble_video(
         "-vf",
         (
             f"minterpolate=fps={output_fps}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1:scd=fdiff:scd_threshold=8,"
+            "crop=w='if(lt(t,2.5),iw*(1-0.10*exp(-1.8*t)),iw)':h='if(lt(t,2.5),ih*(1-0.10*exp(-1.8*t)),ih)':"
+            "x='(iw-ow)/2+if(lt(t,1.2),14*sin(t*42)*exp(-2.2*t),0)':y='(ih-oh)/2+if(lt(t,1.2),10*cos(t*37)*exp(-2.2*t),0)',"
             "scale=1080:1920:flags=lanczos+accurate_rnd,"
             "unsharp=5:5:0.75:3:3:0.30,"
-            "eq=contrast=1.05:saturation=1.18:gamma=0.98,"
+            "eq=contrast=1.08:saturation=1.22:gamma=0.98,"
             "subtitles=captions.ass,format=yuv420p"
         ),
         "-map",

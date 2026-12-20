@@ -24,6 +24,7 @@ import edge_tts
 VOICE_CHAIN = ("en-US-AndrewNeural", "en-US-ChristopherNeural")
 VOICE_RATE = "+6%"
 SAMPLE_RATE = 44100
+LEAD_IN_PAD_SEC = 0.05
 INTER_BEAT_PAUSE_SEC = 0.14
 PUNCHLINE_PAUSE_SEC = 0.28
 TAIL_PAD_SEC = 0.14
@@ -208,7 +209,10 @@ def generate_voiceover(
     pcm_chunks: list[bytes] = []
     timed_beats: list[dict[str, Any]] = []
     voices_used: list[str] = []
-    cursor_samples = 0
+    lead_samples = int(round(LEAD_IN_PAD_SEC * SAMPLE_RATE))
+    if lead_samples > 0:
+        pcm_chunks.append(b"\x00\x00" * lead_samples)
+    cursor_samples = lead_samples
 
     try:
         for i, beat in enumerate(beats):
