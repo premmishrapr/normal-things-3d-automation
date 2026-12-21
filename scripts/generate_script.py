@@ -26,18 +26,47 @@ import trending_tags
 
 MODEL_FALLBACK_CHAIN = [
     "gemini-4-hydrogen",
+    "gemini-4-neon",
     "gemini-3.8-flash",
     "gemini-3.6-flash",
     "gemini-3.5-flash-lite",
+    "gemini-3-flash-preview",
     "gemini-2.5-flash",
     "gemini-2.5-flash-lite",
+    "gemini-2.5-pro",
     "gemini-2.0-flash",
+    "gemini-2.0-flash-lite",
+    "gemini-helium",
+    "gemini-4-carbon",
+    "gemini-1.5-flash",
+    "gemini-1.5-pro",
 ]
 MAX_RETRIES_PER_MODEL = 2
-MAX_MODEL_PASSES = 2
+MAX_MODEL_PASSES = 3
 TRANSIENT_PASS_BACKOFF_SEC = 8.0
+MAX_TOTAL_SCRIPT_SEC = 270.0
 GEMINI_HTTP_TIMEOUT_MS = 45_000
 GEMINI_ATTEMPT_DEADLINE_SEC = 55.0
+
+EXCLUDED_DISCOVER_TOKENS = (
+    "embedding",
+    "embed",
+    "tts",
+    "audio",
+    "live",
+    "imagen",
+    "veo",
+    "aqa",
+    "learnlm",
+    "robotics",
+    "computer-use",
+    "deep-research",
+    "nano-banana",
+    "image",
+    "transcribe",
+    "lyria",
+    "native-audio",
+)
 
 ALLOWED_CAMERA_SHOTS = (
     "interior_hallway",
@@ -676,6 +705,39 @@ def _call_model_with_deadline(
         pool.shutdown(wait=False, cancel_futures=True)
 
 
+def _resolve_model_chain() -> list[str]:
+    env_raw = os.getenv("GEMINI_MODELS", "").strip()
+    if env_raw:
+        custom = [m.strip().removeprefix("models/") for m in env_raw.split(",") if m.strip()]
+        return list(dict.fromkeys([*custom, *MODEL_FALLBACK_CHAIN]))
+    return list(MODEL_FALLBACK_CHAIN)
+
+
+def _discover_extra_models(client: Any, existing: set[str]) -> list[str]:
+    """Query Gemini API models.list() once to pick up any extra active text models on this key."""
+    extras: list[str] = []
+    try:
+        for model in client.models.list():
+            name = str(getattr(model, "name", "") or "").removeprefix("models/").strip()
+            if not name or name in existing:
+                continue
+            low = name.lower()
+            if not (low.startswith("gemini-") or low.startswith("gemma-")):
+                continue
+            if any(tok in low for tok in EXCLUDED_DISCOVER_TOKENS):
+                continue
+            actions = [str(a).lower() for a in (getattr(model, "supported_actions", None) or [])]
+            if actions and not any("generatecontent" in a for a in actions):
+                continue
+            extras.append(name)
+            existing.add(name)
+    except Exception as exc:
+        print(f"[script] Dynamic model discovery skipped safely: {_redact_secrets(str(exc))}", flush=True)
+    # Prefer flash / lite variants first so JSON generation stays fast under load.
+    extras.sort(key=lambda m: (0 if "flash-lite" in m else (1 if "flash" in m else (2 if "gemini-" in m else 3)), m))
+    return extras[:12]
+
+
 def generate_script(
     topic_data: dict[str, Any],
     output_path: str = os.path.join("data", "script.json"),
@@ -694,22 +756,38 @@ def generate_script(
 
     client = _create_genai_client(api_key)
     prompt = _build_prompt(topic_data, profile)
+    model_chain = _resolve_model_chain()
     last_error: Exception | None = None
     dead_models: set[str] = set()
+    discovered_extra = False
+    t_overall = time.monotonic()
 
     for pass_num in range(1, MAX_MODEL_PASSES + 1):
-        active_chain = [m for m in MODEL_FALLBACK_CHAIN if m not in dead_models]
+        if time.monotonic() - t_overall >= MAX_TOTAL_SCRIPT_SEC:
+            break
+        active_chain = [m for m in model_chain if m not in dead_models]
         if not active_chain:
             break
         saw_transient = False
         if pass_num > 1:
+            if not discovered_extra:
+                discovered_extra = True
+                extras = _discover_extra_models(client, set(model_chain) | dead_models)
+                if extras:
+                    print(f"[script] Discovered {len(extras)} extra active Gemini/Gemma model(s): {extras}", flush=True)
+                    model_chain.extend(extras)
+                    active_chain = [m for m in model_chain if m not in dead_models]
+            wait_sec = TRANSIENT_PASS_BACKOFF_SEC * (pass_num - 1)
             print(
-                f"[script] Transient Gemini overload on pass {pass_num - 1}; waiting {TRANSIENT_PASS_BACKOFF_SEC:.0f}s before retry pass {pass_num}/{MAX_MODEL_PASSES}...",
+                f"[script] Transient Gemini overload on pass {pass_num - 1}; waiting {wait_sec:.0f}s before retry pass {pass_num}/{MAX_MODEL_PASSES}...",
                 flush=True,
             )
-            time.sleep(TRANSIENT_PASS_BACKOFF_SEC)
+            time.sleep(wait_sec)
 
         for idx, model_name in enumerate(active_chain):
+            if time.monotonic() - t_overall >= MAX_TOTAL_SCRIPT_SEC:
+                print(f"[script] Reached {MAX_TOTAL_SCRIPT_SEC:.0f}s overall script deadline; stopping retries.", flush=True)
+                break
             next_model = active_chain[idx + 1] if idx + 1 < len(active_chain) else None
             for attempt in range(1, MAX_RETRIES_PER_MODEL + 1):
                 t_req = time.monotonic()
