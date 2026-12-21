@@ -14,9 +14,11 @@ BLENDER_EEVEE_NEXT into output/frames/f_XXXX.png (+ output/thumbnail.jpg).
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 import traceback
@@ -63,6 +65,211 @@ RENDER_H = 960
 MAT_CACHE: dict[str, bpy.types.Material] = {}
 EMIT_SOCKETS: dict[str, tuple[bpy.types.NodeSocket, bpy.types.NodeSocket, bpy.types.Material]] = {}
 PROP_REVEAL_TIMES: dict[str, float] = {}
+
+# 8 distinct architectural, neighborhood, foliage, vehicle & character style presets.
+STYLE_PRESETS: dict[str, dict[str, Any]] = {
+    "colonial_cream": {
+        "wall_dark": (0.82, 0.75, 0.60), "wall_light": (0.98, 0.94, 0.84),
+        "roof_c1": (0.72, 0.17, 0.08), "roof_c2": (0.52, 0.12, 0.06), "roof_m": (0.24, 0.06, 0.03),
+        "trim_c1": (0.80, 0.81, 0.79), "trim_c2": (0.89, 0.89, 0.87),
+        "brick_c1": (0.64, 0.22, 0.16), "brick_c2": (0.44, 0.16, 0.12),
+        "door": (0.78, 0.04, 0.04), "shutter": (0.06, 0.38, 0.76), "garage": (0.90, 0.92, 0.94),
+        "grass": ((0.05, 0.34, 0.04), (0.14, 0.54, 0.06), (0.26, 0.64, 0.08)),
+        "leaf": ((0.06, 0.42, 0.06), (0.16, 0.64, 0.09)),
+        "leaf_alt": ((0.09, 0.48, 0.08), (0.24, 0.68, 0.11)),
+        "fence": "picket", "tree_flip": 0,
+        "cars": ((0.76, 0.04, 0.04), (0.03, 0.42, 0.72), (0.90, 0.56, 0.03)),
+        "neighbors": ((0.92, 0.86, 0.62), (0.54, 0.78, 0.90), (0.80, 0.24, 0.16), (0.92, 0.90, 0.84), (0.84, 0.52, 0.22)),
+        "hero_shirt": ((0.05, 0.26, 0.72), (0.10, 0.36, 0.84)),
+        "hero_pants": ((0.05, 0.11, 0.26), (0.09, 0.18, 0.40)),
+        "hero_shoe": (0.14, 0.20, 0.34), "hero_skin": (0.74, 0.42, 0.26),
+        "hero_hair": ((0.035, 0.022, 0.012), (0.08, 0.05, 0.028)),
+    },
+    "modern_charcoal": {
+        "wall_dark": (0.78, 0.80, 0.82), "wall_light": (0.94, 0.95, 0.96),
+        "roof_c1": (0.14, 0.16, 0.19), "roof_c2": (0.08, 0.10, 0.12), "roof_m": (0.04, 0.05, 0.06),
+        "trim_c1": (0.16, 0.18, 0.21), "trim_c2": (0.24, 0.26, 0.30),
+        "brick_c1": (0.28, 0.30, 0.34), "brick_c2": (0.18, 0.20, 0.24),
+        "door": (0.96, 0.58, 0.06), "shutter": (0.14, 0.16, 0.20), "garage": (0.20, 0.22, 0.26),
+        "grass": ((0.06, 0.30, 0.06), (0.14, 0.46, 0.09), (0.24, 0.56, 0.14)),
+        "leaf": ((0.06, 0.36, 0.08), (0.16, 0.54, 0.14)),
+        "leaf_alt": ((0.18, 0.48, 0.10), (0.34, 0.64, 0.14)),
+        "fence": "modern_slat", "tree_flip": 1,
+        "cars": ((0.96, 0.96, 0.98), (0.98, 0.48, 0.04), (0.12, 0.14, 0.18)),
+        "neighbors": ((0.84, 0.86, 0.88), (0.30, 0.34, 0.40), (0.92, 0.90, 0.86), (0.58, 0.62, 0.66), (0.76, 0.80, 0.82)),
+        "hero_shirt": ((0.08, 0.62, 0.44), (0.14, 0.76, 0.56)),
+        "hero_pants": ((0.10, 0.11, 0.14), (0.18, 0.20, 0.24)),
+        "hero_shoe": (0.90, 0.46, 0.08), "hero_skin": (0.58, 0.32, 0.18),
+        "hero_hair": ((0.02, 0.02, 0.025), (0.05, 0.05, 0.06)),
+    },
+    "coastal_sage": {
+        "wall_dark": (0.50, 0.64, 0.56), "wall_light": (0.64, 0.78, 0.70),
+        "roof_c1": (0.28, 0.34, 0.38), "roof_c2": (0.18, 0.22, 0.26), "roof_m": (0.10, 0.12, 0.15),
+        "trim_c1": (0.88, 0.90, 0.86), "trim_c2": (0.96, 0.97, 0.94),
+        "brick_c1": (0.62, 0.56, 0.48), "brick_c2": (0.48, 0.44, 0.38),
+        "door": (0.96, 0.76, 0.10), "shutter": (0.08, 0.34, 0.42), "garage": (0.92, 0.94, 0.92),
+        "grass": ((0.08, 0.38, 0.08), (0.16, 0.54, 0.14), (0.30, 0.66, 0.20)),
+        "leaf": ((0.08, 0.46, 0.14), (0.20, 0.66, 0.22)),
+        "leaf_alt": ((0.14, 0.54, 0.20), (0.28, 0.72, 0.28)),
+        "fence": "split_rail", "tree_flip": 0,
+        "cars": ((0.10, 0.62, 0.78), (0.94, 0.92, 0.82), (0.92, 0.36, 0.28)),
+        "neighbors": ((0.64, 0.80, 0.84), (0.94, 0.88, 0.74), (0.70, 0.82, 0.76), (0.90, 0.92, 0.94), (0.86, 0.76, 0.68)),
+        "hero_shirt": ((0.88, 0.26, 0.24), (0.96, 0.40, 0.36)),
+        "hero_pants": ((0.18, 0.26, 0.36), (0.28, 0.38, 0.50)),
+        "hero_shoe": (0.92, 0.92, 0.90), "hero_skin": (0.80, 0.52, 0.34),
+        "hero_hair": ((0.22, 0.14, 0.06), (0.36, 0.24, 0.10)),
+    },
+    "brick_autumn": {
+        "wall_dark": (0.58, 0.20, 0.14), "wall_light": (0.74, 0.28, 0.20),
+        "roof_c1": (0.20, 0.16, 0.13), "roof_c2": (0.12, 0.10, 0.08), "roof_m": (0.06, 0.05, 0.04),
+        "trim_c1": (0.84, 0.80, 0.72), "trim_c2": (0.94, 0.90, 0.84),
+        "brick_c1": (0.54, 0.18, 0.12), "brick_c2": (0.38, 0.12, 0.09),
+        "door": (0.08, 0.38, 0.22), "shutter": (0.14, 0.24, 0.18), "garage": (0.84, 0.78, 0.70),
+        "grass": ((0.16, 0.30, 0.04), (0.28, 0.42, 0.06), (0.44, 0.52, 0.08)),
+        "leaf": ((0.76, 0.26, 0.04), (0.96, 0.48, 0.08)),
+        "leaf_alt": ((0.82, 0.56, 0.04), (0.98, 0.74, 0.12)),
+        "fence": "split_rail", "tree_flip": 1,
+        "cars": ((0.18, 0.36, 0.22), (0.78, 0.18, 0.12), (0.24, 0.26, 0.30)),
+        "neighbors": ((0.80, 0.66, 0.48), (0.64, 0.30, 0.22), (0.86, 0.76, 0.56), (0.54, 0.50, 0.46), (0.74, 0.44, 0.24)),
+        "hero_shirt": ((0.84, 0.54, 0.06), (0.96, 0.68, 0.12)),
+        "hero_pants": ((0.08, 0.12, 0.20), (0.16, 0.22, 0.32)),
+        "hero_shoe": (0.36, 0.18, 0.08), "hero_skin": (0.72, 0.44, 0.28),
+        "hero_hair": ((0.14, 0.06, 0.03), (0.26, 0.12, 0.05)),
+    },
+    "craftsman_navy": {
+        "wall_dark": (0.12, 0.22, 0.38), "wall_light": (0.20, 0.34, 0.54),
+        "roof_c1": (0.32, 0.24, 0.18), "roof_c2": (0.20, 0.15, 0.11), "roof_m": (0.10, 0.08, 0.06),
+        "trim_c1": (0.88, 0.88, 0.86), "trim_c2": (0.96, 0.96, 0.94),
+        "brick_c1": (0.48, 0.42, 0.36), "brick_c2": (0.34, 0.30, 0.26),
+        "door": (0.94, 0.38, 0.08), "shutter": (0.88, 0.88, 0.86), "garage": (0.88, 0.88, 0.86),
+        "grass": ((0.04, 0.36, 0.06), (0.12, 0.54, 0.10), (0.24, 0.66, 0.14)),
+        "leaf": ((0.05, 0.40, 0.08), (0.14, 0.60, 0.12)),
+        "leaf_alt": ((0.08, 0.48, 0.10), (0.22, 0.68, 0.16)),
+        "fence": "picket", "tree_flip": 0,
+        "cars": ((0.92, 0.72, 0.08), (0.78, 0.80, 0.84), (0.68, 0.10, 0.16)),
+        "neighbors": ((0.88, 0.82, 0.72), (0.32, 0.46, 0.64), (0.78, 0.78, 0.74), (0.92, 0.74, 0.54), (0.60, 0.68, 0.60)),
+        "hero_shirt": ((0.56, 0.14, 0.68), (0.72, 0.24, 0.82)),
+        "hero_pants": ((0.18, 0.16, 0.14), (0.30, 0.26, 0.22)),
+        "hero_shoe": (0.16, 0.16, 0.18), "hero_skin": (0.44, 0.24, 0.14),
+        "hero_hair": ((0.02, 0.015, 0.015), (0.05, 0.04, 0.03)),
+    },
+    "desert_stucco": {
+        "wall_dark": (0.86, 0.68, 0.50), "wall_light": (0.96, 0.82, 0.66),
+        "roof_c1": (0.76, 0.30, 0.12), "roof_c2": (0.58, 0.20, 0.08), "roof_m": (0.34, 0.12, 0.05),
+        "trim_c1": (0.68, 0.52, 0.38), "trim_c2": (0.82, 0.66, 0.52),
+        "brick_c1": (0.72, 0.44, 0.28), "brick_c2": (0.54, 0.32, 0.20),
+        "door": (0.08, 0.54, 0.60), "shutter": (0.08, 0.42, 0.48), "garage": (0.88, 0.78, 0.64),
+        "grass": ((0.44, 0.42, 0.18), (0.58, 0.54, 0.24), (0.72, 0.64, 0.32)),
+        "leaf": ((0.22, 0.40, 0.16), (0.38, 0.56, 0.24)),
+        "leaf_alt": ((0.30, 0.44, 0.18), (0.46, 0.60, 0.28)),
+        "fence": "none", "tree_flip": 1,
+        "cars": ((0.06, 0.56, 0.64), (0.90, 0.34, 0.14), (0.94, 0.90, 0.82)),
+        "neighbors": ((0.92, 0.76, 0.58), (0.88, 0.64, 0.48), (0.96, 0.88, 0.74), (0.80, 0.66, 0.54), (0.94, 0.72, 0.52)),
+        "hero_shirt": ((0.06, 0.48, 0.62), (0.12, 0.64, 0.78)),
+        "hero_pants": ((0.32, 0.24, 0.16), (0.46, 0.36, 0.24)),
+        "hero_shoe": (0.88, 0.36, 0.14), "hero_skin": (0.68, 0.40, 0.24),
+        "hero_hair": ((0.03, 0.02, 0.015), (0.08, 0.05, 0.03)),
+    },
+    "pastel_mint": {
+        "wall_dark": (0.58, 0.84, 0.76), "wall_light": (0.74, 0.94, 0.88),
+        "roof_c1": (0.50, 0.24, 0.36), "roof_c2": (0.34, 0.16, 0.24), "roof_m": (0.18, 0.08, 0.14),
+        "trim_c1": (0.92, 0.92, 0.94), "trim_c2": (0.98, 0.98, 0.99),
+        "brick_c1": (0.82, 0.56, 0.58), "brick_c2": (0.68, 0.44, 0.46),
+        "door": (0.96, 0.28, 0.44), "shutter": (0.96, 0.68, 0.74), "garage": (0.95, 0.95, 0.96),
+        "grass": ((0.08, 0.44, 0.10), (0.18, 0.62, 0.16), (0.32, 0.74, 0.24)),
+        "leaf": ((0.88, 0.42, 0.58), (0.98, 0.64, 0.76)),
+        "leaf_alt": ((0.12, 0.54, 0.18), (0.28, 0.72, 0.26)),
+        "fence": "picket", "tree_flip": 1,
+        "cars": ((0.96, 0.34, 0.56), (0.98, 0.82, 0.18), (0.26, 0.62, 0.96)),
+        "neighbors": ((0.98, 0.84, 0.74), (0.76, 0.86, 0.98), (0.98, 0.94, 0.68), (0.94, 0.78, 0.90), (0.78, 0.92, 0.82)),
+        "hero_shirt": ((0.94, 0.22, 0.42), (0.98, 0.36, 0.54)),
+        "hero_pants": ((0.08, 0.16, 0.32), (0.14, 0.26, 0.46)),
+        "hero_shoe": (0.96, 0.78, 0.14), "hero_skin": (0.82, 0.56, 0.38),
+        "hero_hair": ((0.08, 0.05, 0.03), (0.16, 0.10, 0.06)),
+    },
+    "emerald_cabin": {
+        "wall_dark": (0.40, 0.24, 0.12), "wall_light": (0.58, 0.36, 0.18),
+        "roof_c1": (0.08, 0.30, 0.18), "roof_c2": (0.04, 0.18, 0.11), "roof_m": (0.02, 0.10, 0.06),
+        "trim_c1": (0.72, 0.64, 0.52), "trim_c2": (0.84, 0.76, 0.64),
+        "brick_c1": (0.42, 0.38, 0.34), "brick_c2": (0.28, 0.26, 0.24),
+        "door": (0.88, 0.16, 0.10), "shutter": (0.08, 0.32, 0.18), "garage": (0.50, 0.30, 0.16),
+        "grass": ((0.03, 0.28, 0.05), (0.10, 0.44, 0.08), (0.20, 0.56, 0.12)),
+        "leaf": ((0.03, 0.28, 0.08), (0.08, 0.46, 0.12)),
+        "leaf_alt": ((0.05, 0.36, 0.06), (0.16, 0.54, 0.10)),
+        "fence": "split_rail", "tree_flip": 1,
+        "cars": ((0.16, 0.38, 0.18), (0.86, 0.38, 0.06), (0.62, 0.64, 0.68)),
+        "neighbors": ((0.56, 0.38, 0.22), (0.46, 0.52, 0.42), (0.68, 0.48, 0.30), (0.54, 0.44, 0.36), (0.42, 0.34, 0.24)),
+        "hero_shirt": ((0.76, 0.14, 0.10), (0.90, 0.24, 0.16)),
+        "hero_pants": ((0.08, 0.10, 0.14), (0.14, 0.18, 0.24)),
+        "hero_shoe": (0.28, 0.16, 0.08), "hero_skin": (0.76, 0.46, 0.30),
+        "hero_hair": ((0.16, 0.08, 0.03), (0.28, 0.16, 0.06)),
+    },
+}
+
+LIGHTING_MOODS: dict[str, dict[str, Any]] = {
+    "crisp_morning": {
+        "horizon": (0.52, 0.84, 1.00), "zenith": (0.08, 0.36, 0.94),
+        "bg_strength": 0.90, "sun_rot": (math.radians(38), math.radians(-18), math.radians(48)),
+        "sun_energy": 5.2, "sun_color": (1.00, 0.97, 0.88),
+        "fill_energy": 105.0, "fill_color": (0.68, 0.88, 1.00),
+        "orb_loc": (14.0, 36.0, 17.5), "orb_color": (1.00, 0.96, 0.72),
+    },
+    "bright_noon": {
+        "horizon": (0.28, 0.70, 1.00), "zenith": (0.02, 0.22, 0.88),
+        "bg_strength": 0.84, "sun_rot": (math.radians(48), math.radians(18), math.radians(-32)),
+        "sun_energy": 5.4, "sun_color": (1.00, 0.95, 0.84),
+        "fill_energy": 95.0, "fill_color": (0.58, 0.82, 1.00),
+        "orb_loc": (-13.0, 36.0, 20.0), "orb_color": (1.00, 0.94, 0.56),
+    },
+    "golden_afternoon": {
+        "horizon": (1.00, 0.70, 0.34), "zenith": (0.08, 0.28, 0.82),
+        "bg_strength": 0.86, "sun_rot": (math.radians(56), math.radians(24), math.radians(-58)),
+        "sun_energy": 5.0, "sun_color": (1.00, 0.84, 0.56),
+        "fill_energy": 92.0, "fill_color": (0.76, 0.84, 1.00),
+        "orb_loc": (-16.0, 34.0, 15.0), "orb_color": (1.00, 0.76, 0.36),
+    },
+    "warm_sunset": {
+        "horizon": (1.00, 0.46, 0.20), "zenith": (0.14, 0.20, 0.68),
+        "bg_strength": 0.82, "sun_rot": (math.radians(62), math.radians(14), math.radians(-40)),
+        "sun_energy": 4.5, "sun_color": (1.00, 0.74, 0.42),
+        "fill_energy": 100.0, "fill_color": (0.80, 0.76, 0.98),
+        "orb_loc": (-6.0, 36.0, 13.8), "orb_color": (1.00, 0.56, 0.24),
+    },
+}
+
+ACTIVE_STYLE: dict[str, Any] = dict(STYLE_PRESETS["colonial_cream"])
+ACTIVE_MOOD: str = "bright_noon"
+ACTIVE_CAM_MIRROR: int = 1
+ACTIVE_CAM_VARIANT: int = 0
+ACTIVE_SEED: int = 0
+
+
+def resolve_episode_visuals(script: dict[str, Any]) -> None:
+    """Apply deterministic per-video house/neighborhood/lighting/camera identity from script.json."""
+    global ACTIVE_STYLE, ACTIVE_MOOD, ACTIVE_CAM_MIRROR, ACTIVE_CAM_VARIANT, ACTIVE_SEED
+    sr_no = str(script.get("sr_no", "") or "").strip()
+    topic = str(script.get("topic", "") or "").strip()
+    digest = hashlib.sha256(f"{sr_no}|{topic.lower()}".encode("utf-8")).digest()
+    ACTIVE_SEED = int(script.get("variation_seed") or int.from_bytes(digest[:4], "big"))
+    style_keys = tuple(STYLE_PRESETS.keys())
+    style_name = str(script.get("visual_style") or style_keys[digest[4] % len(style_keys)])
+    if style_name not in STYLE_PRESETS:
+        style_name = style_keys[digest[4] % len(style_keys)]
+    ACTIVE_STYLE = dict(STYLE_PRESETS[style_name])
+
+    mood_keys = tuple(LIGHTING_MOODS.keys())
+    mood_name = str(script.get("lighting_mood") or mood_keys[digest[5] % len(mood_keys)])
+    ACTIVE_MOOD = mood_name if mood_name in LIGHTING_MOODS else "bright_noon"
+
+    raw_mirror = script.get("camera_mirror")
+    ACTIVE_CAM_MIRROR = -1 if raw_mirror == -1 else (1 if raw_mirror == 1 else (1 if digest[7] % 2 == 0 else -1))
+    raw_var = script.get("camera_variant")
+    ACTIVE_CAM_VARIANT = int(raw_var) % 3 if isinstance(raw_var, int) else (digest[8] % 3)
+    print(
+        f"[blender] Visual identity: style='{style_name}', mood='{ACTIVE_MOOD}', "
+        f"fence='{ACTIVE_STYLE['fence']}', cam_mirror={ACTIVE_CAM_MIRROR}, cam_variant={ACTIVE_CAM_VARIANT}",
+        flush=True,
+    )
 
 
 # ------------------------------------------------------------------ Headless & Blender 4.2 Safety Guards
@@ -214,7 +421,8 @@ def make_siding_pbr() -> bpy.types.Material:
     """Horizontal wood clapboard siding (Wave bands + wood grain Noise + ColorRamp + Bump)."""
     if "HouseWall" in MAT_CACHE:
         return MAT_CACHE["HouseWall"]
-    m = pmat("HouseWall", (0.95, 0.89, 0.76), rough=0.55, specular=0.35, reuse=False)
+    w0, w1 = ACTIVE_STYLE["wall_dark"], ACTIVE_STYLE["wall_light"]
+    m = pmat("HouseWall", w1, rough=0.55, specular=0.35, reuse=False)
 
     def _build(nt: bpy.types.NodeTree, bsdf: bpy.types.Node) -> None:
         vec = _mapping_vec(nt, scale=(1.0, 1.0, 1.0))
@@ -241,9 +449,9 @@ def make_siding_pbr() -> bpy.types.Material:
 
         ramp = nt.nodes.new("ShaderNodeValToRGB")
         ramp.color_ramp.elements[0].position = 0.15
-        ramp.color_ramp.elements[0].color = (0.82, 0.75, 0.60, 1.0)
+        ramp.color_ramp.elements[0].color = (*w0, 1.0)
         ramp.color_ramp.elements[1].position = 0.88
-        ramp.color_ramp.elements[1].color = (0.98, 0.94, 0.84, 1.0)
+        ramp.color_ramp.elements[1].color = (*w1, 1.0)
         nt.links.new(comb.outputs["Value"], ramp.inputs["Fac"])
         nt.links.new(ramp.outputs["Color"], bsdf.inputs["Base Color"])
 
@@ -268,16 +476,17 @@ def make_roof_tiles_pbr() -> bpy.types.Material:
     """Overlapping terracotta/slate roof tiles (Brick staggered rows + roughness/bump)."""
     if "HouseRoof" in MAT_CACHE:
         return MAT_CACHE["HouseRoof"]
-    m = pmat("HouseRoof", (0.68, 0.16, 0.08), rough=0.48, specular=0.38, reuse=False)
+    rc1, rc2, rm = ACTIVE_STYLE["roof_c1"], ACTIVE_STYLE["roof_c2"], ACTIVE_STYLE["roof_m"]
+    m = pmat("HouseRoof", rc1, rough=0.48, specular=0.38, reuse=False)
 
     def _build(nt: bpy.types.NodeTree, bsdf: bpy.types.Node) -> None:
         vec = _mapping_vec(nt, scale=(1.0, 1.0, 1.0), rot=(math.radians(32), 0.0, 0.0))
 
         brick = nt.nodes.new("ShaderNodeTexBrick")
         brick.offset = 0.5
-        brick.inputs["Color1"].default_value = (0.72, 0.17, 0.08, 1.0)
-        brick.inputs["Color2"].default_value = (0.52, 0.12, 0.06, 1.0)
-        brick.inputs["Mortar"].default_value = (0.24, 0.06, 0.03, 1.0)
+        brick.inputs["Color1"].default_value = (*rc1, 1.0)
+        brick.inputs["Color2"].default_value = (*rc2, 1.0)
+        brick.inputs["Mortar"].default_value = (*rm, 1.0)
         brick.inputs["Scale"].default_value = 5.5
         brick.inputs["Mortar Size"].default_value = 0.03
         brick.inputs["Brick Width"].default_value = 0.45
@@ -352,10 +561,11 @@ def make_cedar_pbr() -> bpy.types.Material:
 
 
 def make_painted_trim_pbr() -> bpy.types.Material:
-    """Crisp off-white painted trim with subtle brush noise & bump."""
+    """Crisp painted trim with subtle brush noise & bump."""
     if "HouseTrim" in MAT_CACHE:
         return MAT_CACHE["HouseTrim"]
-    m = pmat("HouseTrim", (0.86, 0.86, 0.84), rough=0.34, specular=0.45, reuse=False)
+    t1, t2 = ACTIVE_STYLE["trim_c1"], ACTIVE_STYLE["trim_c2"]
+    m = pmat("HouseTrim", t2, rough=0.34, specular=0.45, reuse=False)
 
     def _build(nt: bpy.types.NodeTree, bsdf: bpy.types.Node) -> None:
         vec = _mapping_vec(nt, scale=(8.0, 8.0, 8.0))
@@ -364,8 +574,8 @@ def make_painted_trim_pbr() -> bpy.types.Material:
         nt.links.new(vec, noise.inputs["Vector"])
 
         ramp = nt.nodes.new("ShaderNodeValToRGB")
-        ramp.color_ramp.elements[0].color = (0.80, 0.81, 0.79, 1.0)
-        ramp.color_ramp.elements[1].color = (0.89, 0.89, 0.87, 1.0)
+        ramp.color_ramp.elements[0].color = (*t1, 1.0)
+        ramp.color_ramp.elements[1].color = (*t2, 1.0)
         nt.links.new(noise.outputs["Fac"], ramp.inputs["Fac"])
         nt.links.new(ramp.outputs["Color"], bsdf.inputs["Base Color"])
 
@@ -423,13 +633,14 @@ def make_brick_pbr() -> bpy.types.Material:
     """Rich stylized brick PBR material with mortar bump for chimney and plinth."""
     if "HouseBrick" in MAT_CACHE:
         return MAT_CACHE["HouseBrick"]
-    m = pmat("HouseBrick", (0.58, 0.22, 0.16), rough=0.76, specular=0.25, reuse=False)
+    bc1, bc2 = ACTIVE_STYLE["brick_c1"], ACTIVE_STYLE["brick_c2"]
+    m = pmat("HouseBrick", bc1, rough=0.76, specular=0.25, reuse=False)
 
     def _build(nt: bpy.types.NodeTree, bsdf: bpy.types.Node) -> None:
         vec = _mapping_vec(nt, scale=(1.0, 1.0, 1.0))
         brick = nt.nodes.new("ShaderNodeTexBrick")
-        brick.inputs["Color1"].default_value = (0.64, 0.22, 0.16, 1.0)
-        brick.inputs["Color2"].default_value = (0.44, 0.16, 0.12, 1.0)
+        brick.inputs["Color1"].default_value = (*bc1, 1.0)
+        brick.inputs["Color2"].default_value = (*bc2, 1.0)
         brick.inputs["Mortar"].default_value = (0.76, 0.72, 0.66, 1.0)
         brick.inputs["Scale"].default_value = 4.5
         brick.inputs["Mortar Size"].default_value = 0.03
@@ -448,10 +659,11 @@ def make_brick_pbr() -> bpy.types.Material:
 
 
 def make_grass_pbr() -> bpy.types.Material:
-    """Multi-tone lush grass blending emerald & olive greens with micro blade bump."""
+    """Multi-tone lush grass blending palette greens/golds with micro blade bump."""
     if "EnvGrass" in MAT_CACHE:
         return MAT_CACHE["EnvGrass"]
-    m = pmat("EnvGrass", (0.12, 0.52, 0.06), rough=0.82, specular=0.18, reuse=False)
+    g0, g1, g2 = ACTIVE_STYLE["grass"]
+    m = pmat("EnvGrass", g1, rough=0.82, specular=0.18, reuse=False)
 
     def _build(nt: bpy.types.NodeTree, bsdf: bpy.types.Node) -> None:
         vec_patch = _mapping_vec(nt, scale=(0.28, 0.28, 0.28))
@@ -475,11 +687,11 @@ def make_grass_pbr() -> bpy.types.Material:
 
         ramp = nt.nodes.new("ShaderNodeValToRGB")
         ramp.color_ramp.elements[0].position = 0.25
-        ramp.color_ramp.elements[0].color = (0.05, 0.34, 0.04, 1.0)  # deep lush emerald shadow
+        ramp.color_ramp.elements[0].color = (*g0, 1.0)
         mid_stop = ramp.color_ramp.elements.new(0.55)
-        mid_stop.color = (0.14, 0.54, 0.06, 1.0)
+        mid_stop.color = (*g1, 1.0)
         ramp.color_ramp.elements[2].position = 0.85
-        ramp.color_ramp.elements[2].color = (0.26, 0.64, 0.08, 1.0)  # vibrant sunlit green highlight
+        ramp.color_ramp.elements[2].color = (*g2, 1.0)
         nt.links.new(mix_n.outputs["Value"], ramp.inputs["Fac"])
         nt.links.new(ramp.outputs["Color"], bsdf.inputs["Base Color"])
 
@@ -1149,15 +1361,15 @@ def build_environment(total_dur: float) -> dict[str, Any]:
     roof_m = make_roof_tiles_pbr()
     cedar_m = make_cedar_pbr()
     trim_m = make_painted_trim_pbr()
-    door_m = pmat("HouseDoor", (0.78, 0.04, 0.04), rough=0.22, specular=0.60)
+    door_m = pmat("HouseDoor", ACTIVE_STYLE["door"], rough=0.22, specular=0.60)
     brass_m = make_metal_pbr("HouseBrass", (0.94, 0.72, 0.18), rough_min=0.16, rough_max=0.26, metallic=0.90)
-    garage_m = pmat("GarageDoor", (0.90, 0.92, 0.94), rough=0.38, specular=0.45)
+    garage_m = pmat("GarageDoor", ACTIVE_STYLE["garage"], rough=0.38, specular=0.45)
     win_m = make_glow_pbr("window", "WindowGlow", (0.04, 0.10, 0.16), (1.0, 0.78, 0.32), strength=0.0, rough=0.06, metallic=0.10, ior=1.50)
     lamp_m = make_glow_pbr("lamp", "LampGlow", (0.95, 0.94, 0.92), (1.0, 0.84, 0.36), strength=1.0, rough=0.12)
     car_head_m = make_glow_pbr("car_head", "CarHeadlight", (1.0, 0.98, 0.86), (1.0, 0.96, 0.80), strength=6.0)
     car_tail_m = make_glow_pbr("car_tail", "CarTaillight", (0.95, 0.06, 0.04), (1.0, 0.06, 0.04), strength=8.0)
-    leaf_m = make_foliage_pbr("TreeLeaf", (0.06, 0.42, 0.06), (0.16, 0.64, 0.09))
-    leaf2_m = make_foliage_pbr("TreeLeafAlt", (0.09, 0.48, 0.08), (0.24, 0.68, 0.11))
+    leaf_m = make_foliage_pbr("TreeLeaf", *ACTIVE_STYLE["leaf"])
+    leaf2_m = make_foliage_pbr("TreeLeafAlt", *ACTIVE_STYLE["leaf_alt"])
     cloud_m = pmat("SkyCloud", (0.99, 0.99, 1.0), rough=0.90, emit=(0.95, 0.97, 1.0), strength=0.35)
     sky_orb_m = make_glow_pbr("sky_orb", "SkyOrb", (1.0, 0.90, 0.45), (1.0, 0.88, 0.45), strength=5.0, rough=0.2)
     neighbor_wall = pmat("NeighborWall", (0.86, 0.82, 0.75), rough=0.65)
@@ -1192,8 +1404,8 @@ def build_environment(total_dur: float) -> dict[str, Any]:
 
     # Hollow Enterable Hero Suburban House centered at X=0, Y=5.0 facing -Y
     house = make_empty("HeroHouse", (0.0, 0.0, 0.0))
-    shutter_m = pmat("HouseShutter", (0.06, 0.38, 0.76), rough=0.34, specular=0.48)
-    ridge_m = make_concrete_pbr("RoofRidge", (0.54, 0.14, 0.08), (0.70, 0.20, 0.11), scale=8.0)
+    shutter_m = pmat("HouseShutter", ACTIVE_STYLE["shutter"], rough=0.34, specular=0.48)
+    ridge_m = make_concrete_pbr("RoofRidge", ACTIVE_STYLE["roof_c2"], ACTIVE_STYLE["roof_c1"], scale=8.0)
     interior_wall_m = pmat("InteriorPlaster", (0.76, 0.62, 0.44), rough=0.72, specular=0.18)
     mat_rug_m = make_fabric_pbr("EntryMat", (0.68, 0.62, 0.50), (0.78, 0.72, 0.60), rough=0.88, scale=18.0)
     interior_glow_m = make_glow_pbr("hall_bulb", "HallBulbGlow", (1.0, 0.96, 0.84), (1.0, 0.90, 0.68), strength=14.0)
@@ -1322,42 +1534,63 @@ def build_environment(total_dur: float) -> dict[str, Any]:
         make_cyl(f"LampHood_{idx}", 0.30, 0.18, (lx, -5.85, 3.60), lamp_metal_m, segments=12, radius_top=0.14, bevel=0.01)
         make_sphere(f"LampBulb_{idx}", 0.18, (lx, -5.85, 3.46), lamp_m, subdivisions=1)
 
-    # Backed-up neighborhood cars on the street in vivid candy-gloss colors
-    make_car("CarRed", (-7.6, -8.8, 0.0), 4.0, (0.76, 0.04, 0.04), car_head_m, car_tail_m)
-    make_car("CarTeal", (-12.5, -8.9, 0.0), 2.0, (0.03, 0.42, 0.72), car_head_m, car_tail_m)
-    make_car("CarSilver", (10.2, -11.9, 0.0), 178.0, (0.90, 0.56, 0.03), car_head_m, car_tail_m)
+    # Backed-up neighborhood cars on the street in per-video colors & slight placement offsets
+    c_cols = ACTIVE_STYLE["cars"]
+    car_jx = float(((ACTIVE_SEED % 5) - 2) * 0.8)
+    make_car("CarRed", (-7.6 + car_jx, -8.8, 0.0), 4.0 - car_jx, c_cols[0], car_head_m, car_tail_m)
+    make_car("CarTeal", (-12.5 + car_jx * 0.6, -8.9, 0.0), 2.0, c_cols[1], car_head_m, car_tail_m)
+    make_car("CarSilver", (10.2 - car_jx, -11.9, 0.0), 178.0 + car_jx, c_cols[2], car_head_m, car_tail_m)
 
-    # White picket yard fence (matching @hiddenhome.3d neighborhood look)
-    fence_m = make_painted_trim_pbr()
-    for fx_s, fx_e in ((-11.0, -1.2), (6.6, 13.0)):
-        make_box(f"FenceRailTop_{fx_s}", (fx_e - fx_s, 0.06, 0.06), ((fx_s + fx_e) * 0.5, -4.45, 0.76), fence_m, bevel=0.0)
-        make_box(f"FenceRailBot_{fx_s}", (fx_e - fx_s, 0.06, 0.06), ((fx_s + fx_e) * 0.5, -4.45, 0.32), fence_m, bevel=0.0)
-        x_p = fx_s
-        while x_p <= fx_e + 0.01:
-            make_box(f"FencePicket_{x_p:.2f}", (0.10, 0.04, 0.88), (x_p, -4.42, 0.44), fence_m, bevel=0.0)
-            x_p += 0.45
+    # Distinct per-style yard fence geometry (picket / split_rail / modern_slat / none)
+    fence_mode = ACTIVE_STYLE.get("fence", "picket")
+    fence_m = make_painted_trim_pbr() if fence_mode != "split_rail" else cedar_m
+    if fence_mode == "picket":
+        for fx_s, fx_e in ((-11.0, -1.2), (6.6, 13.0)):
+            make_box(f"FenceRailTop_{fx_s}", (fx_e - fx_s, 0.06, 0.06), ((fx_s + fx_e) * 0.5, -4.45, 0.76), fence_m, bevel=0.0)
+            make_box(f"FenceRailBot_{fx_s}", (fx_e - fx_s, 0.06, 0.06), ((fx_s + fx_e) * 0.5, -4.45, 0.32), fence_m, bevel=0.0)
+            x_p = fx_s
+            while x_p <= fx_e + 0.01:
+                make_box(f"FencePicket_{x_p:.2f}", (0.10, 0.04, 0.88), (x_p, -4.42, 0.44), fence_m, bevel=0.0)
+                x_p += 0.45
+    elif fence_mode == "modern_slat":
+        for fx_s, fx_e in ((-11.0, -1.2), (6.6, 13.0)):
+            for sz in (0.30, 0.54, 0.78, 1.02):
+                make_box(f"FenceSlat_{fx_s}_{sz}", (fx_e - fx_s, 0.06, 0.14), ((fx_s + fx_e) * 0.5, -4.42, sz), fence_m, bevel=0.008)
+            for px in (fx_s, (fx_s + fx_e) * 0.5, fx_e):
+                make_box(f"FencePost_{px:.2f}", (0.12, 0.12, 1.14), (px, -4.42, 0.57), fence_m, bevel=0.01)
+    elif fence_mode == "split_rail":
+        for fx_s, fx_e in ((-11.0, -1.2), (6.6, 13.0)):
+            for sz in (0.42, 0.84):
+                make_cyl(f"FenceRailCyl_{fx_s}_{sz}", 0.055, fx_e - fx_s, ((fx_s + fx_e) * 0.5, -4.42, sz), fence_m, rot=(0, math.radians(90), 0), segments=8, bevel=0.0)
+            x_p = fx_s
+            while x_p <= fx_e + 0.01:
+                make_box(f"FenceSplitPost_{x_p:.2f}", (0.14, 0.14, 1.02), (x_p, -4.42, 0.51), fence_m, bevel=0.01)
+                x_p += 2.2
 
-    # Neighboring houses along & across street for aerial & traffic context
+    # Neighboring houses along & across street with per-video colors & heights
+    n_cols = ACTIVE_STYLE["neighbors"]
     for idx, (nx, ny, w_col) in enumerate((
-        (-14.2, 7.2, (0.92, 0.86, 0.62)),
-        (15.4, 7.2, (0.54, 0.78, 0.90)),
-        (-12.5, -18.5, (0.80, 0.24, 0.16)),
-        (0.5, -18.8, (0.92, 0.90, 0.84)),
-        (13.5, -18.2, (0.84, 0.52, 0.22)),
+        (-14.2, 7.2, n_cols[0]),
+        (15.4, 7.2, n_cols[1]),
+        (-12.5, -18.5, n_cols[2]),
+        (0.5, -18.8, n_cols[3]),
+        (13.5, -18.2, n_cols[4]),
     )):
         nw_m = pmat(f"NeighborWall_{idx}", w_col, rough=0.65)
+        h_var = 2.7 + (((ACTIVE_SEED >> (idx * 2)) % 3) - 1) * 0.25
         rot_door_y = ny + (-2.32 if ny > 0 else 2.32)
-        make_box(f"NeighborBody_{idx}", (5.8, 4.6, 2.7), (nx, ny, 1.35), nw_m, bevel=0.03)
-        make_gable_prism(f"NeighborRoof_{idx}", 6.4, 5.0, 1.75, (nx, ny, 2.7), neighbor_roof, bevel=0.03)
-        make_box(f"NeighborWin_{idx}", (1.0, 0.14, 0.95), (nx, rot_door_y, 1.55), win_m, bevel=0.0)
+        make_box(f"NeighborBody_{idx}", (5.8, 4.6, h_var), (nx, ny, h_var * 0.5), nw_m, bevel=0.03)
+        make_gable_prism(f"NeighborRoof_{idx}", 6.4, 5.0, 1.65 + (idx % 2) * 0.28, (nx, ny, h_var), neighbor_roof, bevel=0.03)
+        make_box(f"NeighborWin_{idx}", (1.0, 0.14, 0.95), (nx, rot_door_y, h_var * 0.57), win_m, bevel=0.0)
         make_box(f"NeighborDoor_{idx}", (0.85, 0.14, 1.85), (nx - 1.5, rot_door_y, 0.95), door_m, bevel=0.015)
 
-    # Stylized multi-tier Pine & Oak trees framing sides and background
+    # Stylized multi-tier Pine & Oak trees framing sides and background (mix varies per style)
+    flip = ACTIVE_STYLE.get("tree_flip", 0)
     tree_spots = [
-        (-8.8, 2.2, 1.15, "pine"),
-        (-10.4, 9.5, 1.30, "oak"),
-        (11.4, 2.5, 1.15, "oak"),
-        (12.2, 11.2, 1.25, "pine"),
+        (-8.8, 2.2, 1.15, "pine" if not flip else "oak"),
+        (-10.4, 9.5, 1.30, "oak" if not flip else "pine"),
+        (11.4, 2.5, 1.15, "oak" if not flip else "pine"),
+        (12.2, 11.2, 1.25, "pine" if not flip else "oak"),
         (-5.2, 12.6, 1.25, "pine"),
         (4.2, 13.4, 1.20, "oak"),
     ]
@@ -2075,34 +2308,162 @@ def _prop_driveway_car(total_dur: float) -> dict[str, Any]:
     return {"root": root, "style": "pop", "focus": (4.65, -1.15, 0.72), "bulbs": [beacon]}
 
 
+def _prop_squeaky_door(total_dur: float) -> dict[str, Any]:
+    """Giant chrome oil can, pulsing squeak rings & warning brace aimed at the front door hinges."""
+    root = make_empty("Prop_squeaky_door", (-0.52, 2.28, 1.18))
+    chrome_m = make_metal_pbr("OilCanChrome", (0.88, 0.90, 0.94), rough_min=0.14, rough_max=0.22, metallic=0.94)
+    red_m = pmat("OilCanRed", (0.94, 0.14, 0.08), rough=0.26, metallic=0.35)
+    glow_m = make_glow_pbr("squeak_glow", "SqueakPulse", (1.0, 0.28, 0.06), (1.0, 0.28, 0.06), strength=14.0)
+
+    make_cyl("OilCanBody", 0.20, 0.34, (-0.18, -0.34, -0.77), red_m, root, segments=14, bevel=0.02)
+    make_cyl("OilCanSpout", 0.04, 0.42, (-0.10, -0.26, -0.49), chrome_m, root, rot=(math.radians(32), math.radians(18), 0), segments=10, radius_top=0.012, bevel=0.0)
+    make_box("OilCanHandle", (0.14, 0.06, 0.24), (-0.36, -0.34, -0.75), chrome_m, root, bevel=0.01)
+    h1 = make_sphere("HingeAlertTop", 0.11, (0.04, 0.08, 0.48), glow_m, root, subdivisions=1)
+    h2 = make_sphere("HingeAlertBot", 0.11, (0.04, 0.08, -0.26), glow_m, root, subdivisions=1)
+    make_box("DoorWedge", (0.28, 0.42, 0.16), (0.36, -0.26, -0.88), red_m, root, rot=(math.radians(12), 0, math.radians(-18)), bevel=0.015)
+    return {"root": root, "style": "pop", "focus": (-0.42, 2.25, 1.15), "bulbs": [h1, h2]}
+
+
+def _prop_loose_floorboard(total_dur: float) -> dict[str, Any]:
+    """Popped warped cedar porch plank bouncing on a steel coil spring with hazard glow below."""
+    root = make_empty("Prop_loose_floorboard", (-0.12, 1.56, 0.26))
+    cedar_m = make_cedar_pbr()
+    hazard_m = make_hazard_pbr("FloorHazard")
+    steel_m = make_metal_pbr("FloorSpring", (0.78, 0.80, 0.84), metallic=0.92)
+    glow_m = make_glow_pbr("floor_alert", "FloorCrackGlow", (1.0, 0.72, 0.06), (1.0, 0.72, 0.06), strength=12.0)
+
+    make_box("FloorPitTrim", (1.42, 0.56, 0.06), (0.0, 0.0, 0.01), hazard_m, root, bevel=0.01)
+    make_box("FloorPopPlank", (1.28, 0.36, 0.10), (0.0, 0.0, 0.28), cedar_m, root, rot=(math.radians(10), math.radians(-14), math.radians(6)), bevel=0.015)
+    for sz in (0.08, 0.16, 0.24):
+        make_cyl(f"FloorCoil_{sz}", 0.11, 0.04, (0.26, 0.0, sz), steel_m, root, segments=14, bevel=0.006)
+    make_box("FloorCrowbar", (0.68, 0.07, 0.06), (-0.52, -0.28, 0.08), hazard_m, root, rot=(0, 0, math.radians(28)), bevel=0.008)
+    orb = make_sphere("FloorAlertBeacon", 0.10, (0.48, -0.18, 0.44), glow_m, root, subdivisions=1)
+    return {"root": root, "style": "pop", "focus": (-0.10, 1.56, 0.55), "bulbs": [orb]}
+
+
+def _prop_mailbox_flag(total_dur: float) -> dict[str, Any]:
+    """Oversized tilted roadside mailbox with jammed flashing red flag & overflowing envelopes."""
+    root = make_empty("Prop_mailbox_flag", (1.65, -3.95, 0.0))
+    steel_m = make_metal_pbr("MailSteel", (0.14, 0.36, 0.78), rough_min=0.22, rough_max=0.34, metallic=0.72)
+    cedar_m = make_cedar_pbr()
+    paper_m = pmat("MailPaper", (0.98, 0.96, 0.92), rough=0.60)
+    flag_m = make_glow_pbr("mail_flag", "MailFlagGlow", (1.0, 0.10, 0.08), (1.0, 0.10, 0.08), strength=12.0)
+
+    make_box("HeroMailPost", (0.18, 0.18, 1.24), (0.0, 0.0, 0.62), cedar_m, root, rot=(0, math.radians(6), 0), bevel=0.015)
+    make_box("HeroMailBox", (0.50, 0.86, 0.44), (0.06, 0.0, 1.32), steel_m, root, rot=(0, math.radians(6), math.radians(-10)), bevel=0.03)
+    flag_obj = make_box("HeroMailFlag", (0.06, 0.24, 0.48), (0.36, -0.12, 1.62), flag_m, root, rot=(0, math.radians(-12), 0), bevel=0.008)
+    for ei, (ex, ey, ez, rz) in enumerate(((-0.28, -0.26, 0.06, 18), (0.18, -0.34, 0.06, -26), (0.42, -0.18, 0.06, 42))):
+        make_box(f"MailLetter_{ei}", (0.30, 0.20, 0.04), (ex, ey, ez), paper_m, root, rot=(0, 0, math.radians(rz)), bevel=0.005)
+    make_box("MailSpill", (0.36, 0.28, 0.05), (0.04, -0.44, 1.24), paper_m, root, rot=(math.radians(24), 0, math.radians(-8)), bevel=0.005)
+    return {"root": root, "style": "pop", "focus": (1.65, -3.95, 1.28), "bulbs": [flag_obj]}
+
+
+def _prop_smoke_alarm(total_dur: float) -> dict[str, Any]:
+    """Oversized chirping soffit smoke detector with pulsing red strobe ring & aluminum stepladder."""
+    root = make_empty("Prop_smoke_alarm", (0.0, 1.65, 2.34))
+    white_m = pmat("SmokeWhite", (0.94, 0.94, 0.92), rough=0.30)
+    alum_m = make_metal_pbr("LadderAlum", (0.80, 0.82, 0.86), metallic=0.90)
+    led_m = make_glow_pbr("smoke_led", "SmokeAlarmLed", (1.0, 0.06, 0.04), (1.0, 0.06, 0.04), strength=18.0)
+
+    make_cyl("SmokeDisc", 0.34, 0.14, (0.0, 0.0, 0.0), white_m, root, segments=18, bevel=0.02)
+    make_cyl("SmokeRing", 0.22, 0.06, (0.0, 0.0, -0.08), led_m, root, segments=16, bevel=0.008)
+    bulb = make_sphere("SmokeStrobe", 0.10, (0.14, -0.14, -0.10), led_m, root, subdivisions=1)
+
+    # Aluminum stepladder resting cleanly on the front porch deck (world Z=0.24)
+    for sx in (-0.32, 0.32):
+        make_box(f"LadderLegF_{sx}", (0.06, 0.06, 1.44), (sx, -0.44, -1.36), alum_m, root, rot=(math.radians(12), 0, 0), bevel=0.005)
+        make_box(f"LadderLegB_{sx}", (0.06, 0.06, 1.44), (sx, 0.14, -1.36), alum_m, root, rot=(math.radians(-12), 0, 0), bevel=0.005)
+    for rz in (-1.78, -1.36, -0.96):
+        make_box(f"LadderStep_{rz}", (0.64, 0.14, 0.04), (0.0, -0.34 - (rz + 1.78) * 0.18, rz), alum_m, root, bevel=0.005)
+    return {"root": root, "style": "pop", "focus": (0.0, 1.55, 2.05), "bulbs": [bulb]}
+
+
+def _prop_lawn_sprinkler(total_dur: float) -> dict[str, Any]:
+    """Bright yellow/orange spinning lawn sprinkler blasting glowing cyan water jets across the front yard."""
+    root = make_empty("Prop_lawn_sprinkler", (-2.15, -2.55, 0.0))
+    body_m = pmat("SprinklerOrange", (0.98, 0.42, 0.06), rough=0.28, specular=0.55)
+    chrome_m = make_metal_pbr("SprinklerMetal", (0.86, 0.88, 0.92), metallic=0.92)
+    jet_m = make_glow_pbr("sprinkler_jet", "SprinklerJetGlow", (0.14, 0.88, 1.0), (0.14, 0.88, 1.0), strength=8.0)
+
+    make_box("SprinklerBase", (0.72, 0.46, 0.12), (0.0, 0.0, 0.06), body_m, root, bevel=0.02)
+    spin = make_empty("SprinklerSpinner", (0.0, 0.0, 0.24))
+    spin.parent = root
+    make_cyl("SprinklerHub", 0.10, 0.26, (0.0, 0.0, 0.0), chrome_m, spin, segments=12, bevel=0.01)
+    for side in (-1.0, 1.0):
+        make_cyl(f"SprinklerArm_{side}", 0.045, 0.56, (side * 0.30, 0.0, 0.06), body_m, spin, rot=(0, math.radians(90), 0), segments=10, bevel=0.006)
+        make_cyl(f"SprinklerJet_{side}", 0.06, 1.65, (side * 1.15, 0.0, 0.42), jet_m, spin, rot=(0, math.radians(side * 66), 0), segments=8, radius_top=0.14, bevel=0.0)
+    make_cyl("SprinklerHose", 0.06, 2.2, (-1.1, 0.85, 0.06), pmat("GardenHose", (0.08, 0.64, 0.22), rough=0.45), root, rot=(math.radians(90), 0, math.radians(38)), segments=8, bevel=0.0)
+    return {"root": root, "style": "pop", "focus": (-2.15, -2.55, 0.65), "spinners": [spin]}
+
+
+def _prop_fridge_unit(total_dur: float) -> dict[str, Any]:
+    """Humming retro patio refrigerator with cracked glowing door & oversized hazard lock bar."""
+    root = make_empty("Prop_fridge_unit", (-2.45, 1.85, 0.0))
+    body_m = pmat("FridgeMint", (0.78, 0.94, 0.92), rough=0.20, specular=0.72)
+    chrome_m = make_metal_pbr("FridgeChrome", (0.88, 0.90, 0.94), metallic=0.92)
+    hazard_m = make_hazard_pbr("FridgeHazard")
+    glow_m = make_glow_pbr("fridge_glow", "FridgeInsideGlow", (0.98, 0.92, 0.56), (1.0, 0.86, 0.38), strength=14.0)
+
+    make_box("FridgeBody", (0.94, 0.86, 1.92), (0.0, 0.0, 0.96), body_m, root, bevel=0.04)
+    make_box("FridgeLightCrack", (0.14, 0.06, 1.62), (0.44, -0.42, 0.96), glow_m, root, bevel=0.0)
+    make_box("FridgeDoorTop", (0.90, 0.12, 0.60), (0.04, -0.48, 1.56), body_m, root, rot=(0, 0, math.radians(-10)), bevel=0.02)
+    make_box("FridgeDoorBot", (0.90, 0.12, 1.18), (0.04, -0.48, 0.64), body_m, root, rot=(0, 0, math.radians(-10)), bevel=0.02)
+    make_box("FridgeHandleTop", (0.06, 0.14, 0.30), (-0.30, -0.56, 1.54), chrome_m, root, bevel=0.01)
+    make_box("FridgeHandleBot", (0.06, 0.14, 0.42), (-0.30, -0.56, 0.86), chrome_m, root, bevel=0.01)
+    make_box("FridgeStrap", (1.04, 0.96, 0.14), (0.0, -0.02, 1.06), hazard_m, root, bevel=0.01)
+    beacon = make_sphere("FridgeAlertTop", 0.14, (0.0, 0.0, 2.06), glow_m, root, subdivisions=1)
+    return {"root": root, "style": "pop", "focus": (-2.45, 1.85, 1.12), "bulbs": [beacon]}
+
+
 THEME_DEFAULT_PROP: dict[str, str] = {
     "package_theft": "package_box",
     "sink_tap": "leaky_tap_pipes",
     "thermostat_hvac": "thermostat_wall",
     "trash_pest": "trash_bin",
     "car_garage": "driveway_car",
+    "squeaky_door": "squeaky_door",
+    "loose_floorboard": "loose_floorboard",
+    "mailbox_flag": "mailbox_flag",
+    "smoke_alarm": "smoke_alarm",
+    "lawn_sprinkler": "lawn_sprinkler",
+    "fridge_unit": "fridge_unit",
     "doorbell": "doorbell",
 }
 
+PROP_TO_THEME: dict[str, str] = {v: k for k, v in THEME_DEFAULT_PROP.items()}
+
 
 def detect_opening_theme(script: dict[str, Any]) -> str:
-    """Classify the topic/Beat-1 text into one of 6 distinct visual Beat-1 hero openers."""
+    """Classify the episode into one of 12 distinct Beat-1 visual hero opener themes."""
+    explicit_prop = str(script.get("opening_prop", "") or "").strip().lower()
+    if explicit_prop in PROP_TO_THEME:
+        return PROP_TO_THEME[explicit_prop]
+
     beats = script.get("beats", [])
     b1_text = str(beats[0].get("narration", "")) if beats else ""
     b1_props = " ".join(str(p) for p in (beats[0].get("props", []) if beats else []))
     haystack = f"{script.get('topic', '')} {b1_text} {b1_props}".lower()
 
-    if any(k in haystack for k in ("package_box", "package", "parcel", "amazon", "delivery", "porch pirate", "pirate", "stolen box")):
-        return "package_theft"
-    if any(k in haystack for k in ("leaky_tap_pipes", "tap", "faucet", "sink", "drip", "leak", "pipe", "plumb", "water", "shower", "toilet")):
-        return "sink_tap"
-    if any(k in haystack for k in ("thermostat_wall", "thermostat", "ac ", "air condition", "ceiling fan", "fan", "heater", "fridge", "bulb", "flicker", "temp")):
-        return "thermostat_hvac"
-    if any(k in haystack for k in ("trash_bin", "trash", "garbage", "bin", "raccoon", "squirrel", "rat", "mouse", "mosquito", "bug", "ant", "hoa", "grass", "lawn", "cricket")):
-        return "trash_pest"
-    if any(k in haystack for k in ("driveway_car", "car ", "check engine", "horn", "headlight", "driveway", "garage")):
-        return "car_garage"
-    return "doorbell"
+    checks = (
+        ("smoke_alarm", (r"smoke_alarm", r"smoke\s+alarm", r"smoke\s+detector", r"low\s+battery", r"\bchirp(?:ing)?\b", r"\bbeep(?:ing)?\b", r"\bdetector\b")),
+        ("mailbox_flag", (r"mailbox_flag", r"\bmailbox\b", r"\bmail\b", r"junk\s+mail", r"\bpostbox\b", r"\bflyers?\b", r"\benvelopes?\b")),
+        ("loose_floorboard", (r"loose_floorboard", r"\bfloorboards?\b", r"\bsubfloor\b", r"\bplanks?\b", r"\bstairs?\b", r"\bcreaky\b", r"\bfloor\b")),
+        ("squeaky_door", (r"squeaky_door", r"\bsqueak(?:y|ing)?\b", r"\bhinges?\b", r"\bcreak(?:ing)?\b", r"front\s+door", r"door\s*knob")),
+        ("lawn_sprinkler", (r"lawn_sprinkler", r"\bsprinklers?\b", r"\bhose\b", r"\blawn\b", r"\bgrass\b", r"\bhoa\b", r"\bmower\b", r"\bgarden\b")),
+        ("fridge_unit", (r"fridge_unit", r"\brefrigerators?\b", r"\bfridges?\b", r"\bfreezers?\b", r"\bmicrowaves?\b", r"\btoasters?\b", r"\boven\b")),
+        ("package_theft", (r"package_box", r"\bpackages?\b", r"\bparcels?\b", r"\bamazon\b", r"\bdelivery\b", r"porch\s+pirates?", r"stolen\s+box")),
+        ("sink_tap", (r"leaky_tap_pipes", r"\bfaucets?\b", r"\btaps?\b", r"\bsinks?\b", r"\bdrip(?:ping)?\b", r"\bleak(?:y|ing)?\b", r"\bpipes?\b", r"\bplumbing\b", r"\bshower\b", r"\btoilet\b")),
+        ("thermostat_hvac", (r"thermostat_wall", r"\bthermostats?\b", r"\bac\b", r"air\s+condition", r"ceiling\s+fan", r"\bfan\b", r"\bheater\b", r"\bvent\b")),
+        ("trash_pest", (r"trash_bin", r"\btrash\b", r"\bgarbage\b", r"\bbins?\b", r"\braccoons?\b", r"\bsquirrels?\b", r"\brats?\b", r"\bmouse\b", r"\bmice\b", r"\bbugs?\b", r"\bants?\b")),
+        ("car_garage", (r"driveway_car", r"\bcars?\b", r"check\s+engine", r"\bhorn\b", r"\bheadlights?\b", r"\bdriveway\b", r"\bgarage\b")),
+        ("doorbell", (r"doorbell", r"\bchimes?\b", r"\bintercoms?\b", r"ding\s+dong", r"ring\s+camera")),
+    )
+    for theme_key, kw_list in checks:
+        if any(re.search(pat, haystack) for pat in kw_list):
+            return theme_key
+
+    non_bell = [k for k in THEME_DEFAULT_PROP if k != "doorbell"]
+    return non_bell[ACTIVE_SEED % len(non_bell)]
 
 
 PROP_BUILDERS: dict[str, Callable[[float], dict[str, Any]]] = {
@@ -2111,6 +2472,12 @@ PROP_BUILDERS: dict[str, Callable[[float], dict[str, Any]]] = {
     "thermostat_wall": _prop_thermostat_wall,
     "trash_bin": _prop_trash_bin,
     "driveway_car": _prop_driveway_car,
+    "squeaky_door": _prop_squeaky_door,
+    "loose_floorboard": _prop_loose_floorboard,
+    "mailbox_flag": _prop_mailbox_flag,
+    "smoke_alarm": _prop_smoke_alarm,
+    "lawn_sprinkler": _prop_lawn_sprinkler,
+    "fridge_unit": _prop_fridge_unit,
     "drip_shield": _prop_drip_shield,
     "upstairs_chime": _prop_upstairs_chime,
     "leaky_tap_pipes": _prop_leaky_tap_pipes,
@@ -2407,25 +2774,26 @@ def animate_lighting(beats: list[dict[str, Any]], total_dur: float) -> None:
     dormer_pt = _add_pt_light("DormerInteriorPt", (0.0, 3.60, 4.18), (1.0, 0.92, 0.76))
     dormer_pt.energy = 42.0
 
+    mood_cfg = LIGHTING_MOODS.get(ACTIVE_MOOD, LIGHTING_MOODS["bright_noon"])
     presets = {
         "day": {
-            "horizon": (0.28, 0.70, 1.00),
-            "zenith": (0.02, 0.22, 0.88),
-            "bg_strength": 0.84,
-            "sun_rot": (math.radians(48), math.radians(18), math.radians(-32)),
-            "sun_energy": 5.4,
-            "sun_color": (1.00, 0.95, 0.84),
-            "fill_energy": 95.0,
-            "fill_color": (0.58, 0.82, 1.00),
-            "porch_pt": 18.0,
-            "yard_pt": 0.0,
-            "flood_pt": 0.0,
-            "win_emit": 0.0,
-            "lamp_emit": 0.8,
-            "flood_emit": 3.5,
-            "car_emit": 1.2,
-            "orb_loc": (-13.0, 36.0, 20.0),
-            "orb_color": (1.00, 0.94, 0.56),
+            "horizon": mood_cfg["horizon"],
+            "zenith": mood_cfg["zenith"],
+            "bg_strength": mood_cfg["bg_strength"],
+            "sun_rot": mood_cfg["sun_rot"],
+            "sun_energy": mood_cfg["sun_energy"],
+            "sun_color": mood_cfg["sun_color"],
+            "fill_energy": mood_cfg["fill_energy"],
+            "fill_color": mood_cfg["fill_color"],
+            "porch_pt": 28.0 if ACTIVE_MOOD == "warm_sunset" else 18.0,
+            "yard_pt": 24.0 if ACTIVE_MOOD == "warm_sunset" else 0.0,
+            "flood_pt": 35.0 if ACTIVE_MOOD == "warm_sunset" else 0.0,
+            "win_emit": 2.4 if ACTIVE_MOOD == "warm_sunset" else 0.4,
+            "lamp_emit": 3.5 if ACTIVE_MOOD == "warm_sunset" else 0.8,
+            "flood_emit": 5.0 if ACTIVE_MOOD == "warm_sunset" else 3.5,
+            "car_emit": 2.8 if ACTIVE_MOOD == "warm_sunset" else 1.2,
+            "orb_loc": mood_cfg["orb_loc"],
+            "orb_color": mood_cfg["orb_color"],
             "orb_emit": 7.5,
         },
         "sunset": {
@@ -2749,12 +3117,12 @@ def stylize_human_character(
         shoe_color = (0.72, 0.12, 0.12)
         skin_base = (0.74, 0.42, 0.26)
     else:
-        cloth_dark, cloth_light = (0.05, 0.26, 0.72), (0.10, 0.36, 0.84)   # casual cobalt sweatshirt
-        pants_dark, pants_light = (0.05, 0.11, 0.26), (0.09, 0.18, 0.40)   # relaxed denim chinos
-        hair_dark, hair_light = (0.035, 0.022, 0.012), (0.08, 0.05, 0.028) # warm chestnut hair
+        cloth_dark, cloth_light = ACTIVE_STYLE["hero_shirt"]
+        pants_dark, pants_light = ACTIVE_STYLE["hero_pants"]
+        hair_dark, hair_light = ACTIVE_STYLE["hero_hair"]
         beanie_dark, beanie_light = hair_dark, hair_light
-        shoe_color = (0.14, 0.20, 0.34)
-        skin_base = (0.74, 0.42, 0.26)
+        shoe_color = ACTIVE_STYLE["hero_shoe"]
+        skin_base = ACTIVE_STYLE["hero_skin"]
 
     skin_m = pmat(f"{prefix}_Skin", skin_base, rough=0.52, specular=0.28)
     hair_m = make_fabric_pbr(f"{prefix}_Hair", hair_dark, hair_light, rough=0.56, scale=22.0)
@@ -3241,6 +3609,12 @@ def setup_character(
         "thermostat_hvac": Vector((0.72, 3.25, 0.42)),
         "trash_pest": Vector((1.75, -1.75, 0.04)),
         "car_garage": Vector((3.45, -2.05, 0.04)),
+        "squeaky_door": Vector((0.36, 1.95, 0.24)),
+        "loose_floorboard": Vector((-0.92, 1.65, 0.24)),
+        "mailbox_flag": Vector((0.72, -3.55, 0.04)),
+        "smoke_alarm": Vector((-0.95, 0.45, 0.04)),
+        "lawn_sprinkler": Vector((-0.95, -2.25, 0.04)),
+        "fridge_unit": Vector((-1.42, 1.65, 0.04)),
         "doorbell": Vector((0.22, 3.45, 0.42)),
     }
     spots = [
@@ -3297,6 +3671,12 @@ def setup_character(
             "thermostat_hvac": (0.25, 4.65, 1.48),
             "trash_pest": (2.15, -4.45, 1.30),
             "car_garage": (3.95, -4.85, 1.35),
+            "squeaky_door": (-0.35, 1.95, 1.25),
+            "loose_floorboard": (-0.15, 1.55, 0.72),
+            "mailbox_flag": (1.55, -3.95, 1.30),
+            "smoke_alarm": (0.0, 1.65, 2.10),
+            "lawn_sprinkler": (-2.05, -2.55, 0.85),
+            "fridge_unit": (-2.35, 1.85, 1.20),
             "doorbell": (0.05, 4.95, 1.50),
         }
         b1_look = b1_look_map.get(opening_theme, (0.05, 4.95, 1.50))
@@ -3414,8 +3794,8 @@ def choreograph_camera(
         dome_active = t0 >= dome_reveal_t or ("concrete_dome" in beat_props)
         allow_interior = False
 
-        if i == 0 and shot_mode in ("interior_hallway", "interior_closeup") and opening_theme != "doorbell":
-            # Depth-aligned 9:16 portrait Beat-1 hook shot framing BOTH Hero & opening prop clearly
+        # Fixed Beat-1 bug: trigger topic-specific hero framing even when Gemini picks low_angle_push (mapped to porch_reveal)!
+        if i == 0 and opening_theme != "doorbell":
             if opening_theme == "package_theft":
                 c0 = Vector((-1.15, -1.65, 1.62))
                 c1 = Vector((-0.65, -0.65, 1.48))
@@ -3440,6 +3820,42 @@ def choreograph_camera(
                 c1 = Vector((2.10, -4.65, 1.42))
                 l0 = Vector((2.12, -1.95, 1.00))
                 l1 = Vector((2.15, -1.98, 0.96))
+                lens = 23
+            elif opening_theme == "squeaky_door":
+                c0 = Vector((0.95, -1.55, 1.42))
+                c1 = Vector((0.45, -0.55, 1.38))
+                l0 = Vector((-0.28, 2.15, 1.18))
+                l1 = Vector((-0.36, 2.22, 1.16))
+                lens = 24
+            elif opening_theme == "loose_floorboard":
+                c0 = Vector((-1.45, -1.65, 1.18))
+                c1 = Vector((-0.78, -0.68, 1.08))
+                l0 = Vector((-0.20, 1.52, 0.58))
+                l1 = Vector((-0.14, 1.56, 0.62))
+                lens = 24
+            elif opening_theme == "mailbox_flag":
+                c0 = Vector((0.45, -6.95, 1.52))
+                c1 = Vector((1.05, -5.75, 1.45))
+                l0 = Vector((1.55, -3.95, 1.24))
+                l1 = Vector((1.62, -3.95, 1.32))
+                lens = 24
+            elif opening_theme == "smoke_alarm":
+                c0 = Vector((-1.85, -2.15, 1.32))
+                c1 = Vector((-1.05, -1.05, 1.48))
+                l0 = Vector((-0.05, 1.55, 2.08))
+                l1 = Vector((0.0, 1.65, 2.18))
+                lens = 22
+            elif opening_theme == "lawn_sprinkler":
+                c0 = Vector((-0.35, -6.25, 1.42))
+                c1 = Vector((-1.05, -4.95, 1.28))
+                l0 = Vector((-1.95, -2.55, 0.72))
+                l1 = Vector((-2.15, -2.55, 0.68))
+                lens = 23
+            elif opening_theme == "fridge_unit":
+                c0 = Vector((-1.15, -2.35, 1.48))
+                c1 = Vector((-1.65, -1.25, 1.42))
+                l0 = Vector((-2.25, 1.85, 1.18))
+                l1 = Vector((-2.42, 1.85, 1.22))
                 lens = 23
             else:  # car_garage
                 c0 = Vector((3.65, -6.45, 1.52))
@@ -3533,6 +3949,14 @@ def choreograph_camera(
                 l0 = Vector((c_pos.x * 0.4, 0.8, 2.2))
                 l1 = Vector((1.0, 4.2, 3.5))
                 lens = 22
+
+        # Per-video dynamic camera rail mirror & angle/lens variation (exterior shots only so interiors never clip walls)
+        if not allow_interior and not (i == 0 and opening_theme != "doorbell"):
+            mir = float(ACTIVE_CAM_MIRROR)
+            v_off = float(ACTIVE_CAM_VARIANT - 1)  # -1.0, 0.0, or +1.0
+            c0 = Vector((c0.x * mir + v_off * 1.4, c0.y - abs(v_off) * 0.9, c0.z + v_off * 0.55))
+            c1 = Vector((c1.x * mir - v_off * 1.2, c1.y - abs(v_off) * 0.6, c1.z + v_off * 0.45))
+            lens = max(18, min(38, int(lens + v_off * 2)))
 
         c0 = guard_camera_pos(c0, dome_active=dome_active, allow_interior=allow_interior)
         c1 = guard_camera_pos(c1, dome_active=dome_active, allow_interior=allow_interior)
@@ -3878,6 +4302,7 @@ def main() -> None:
         kit.sc.frame_end = manifest_total_frames
     total_frame_end = kit.sc.frame_end
 
+    resolve_episode_visuals(script)
     build_environment(total_dur)
 
     opening_theme = detect_opening_theme(script)

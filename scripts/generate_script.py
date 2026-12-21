@@ -1,7 +1,9 @@
 """Gemini 3D comedy script & choreography generator for Normal Things 3D.
 
-Reads the selected Google Sheet topic (or data/topic.json), invokes Gemini
-with fallback (gemini-4-hydrogen -> gemini-3.8-flash -> gemini-3.6-flash ->
+Reads the selected Google Sheet topic (or data/topic.json), selects a
+deterministic per-video visual profile (style preset, lighting mood,
+escalation arc, hero opener prop, and camera variation), invokes Gemini with
+fallback (gemini-4-hydrogen -> gemini-3.8-flash -> gemini-3.6-flash ->
 gemini-3.5-flash-lite) and retries, validates and normalizes all 3D props,
 camera shots, lighting phases, SFX, and character actions, and writes
 data/script.json.
@@ -9,6 +11,7 @@ data/script.json.
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
+import hashlib
 import inspect
 import json
 import os
@@ -64,14 +67,22 @@ ALLOWED_VFX = ("none", "rain", "sound_waves", "wire_spark", "laser_scan", "smoke
 ALLOWED_ACTIONS = ("idle", "walk", "react", "intruder_run", "look_up")
 
 SUPPORTED_PROPS = (
+    # 12 topic-specific everyday Beat-1 hero opener props
     "doorbell",
     "package_box",
     "thermostat_wall",
     "trash_bin",
     "driveway_car",
+    "leaky_tap_pipes",
+    "squeaky_door",
+    "loose_floorboard",
+    "mailbox_flag",
+    "smoke_alarm",
+    "lawn_sprinkler",
+    "fridge_unit",
+    # 20 escalation / defense / civic / industrial / climax props
     "drip_shield",
     "upstairs_chime",
-    "leaky_tap_pipes",
     "power_cables",
     "cctv_camera",
     "floodlight_tower",
@@ -92,31 +103,212 @@ SUPPORTED_PROPS = (
     "hydraulic_crane",
 )
 
-# Ordered escalation fallback if Gemini emits an empty or duplicate-only prop beat.
-ESCALATION_PROP_ORDER = (
-    "doorbell",
-    "drip_shield",
-    "upstairs_chime",
-    "leaky_tap_pipes",
-    "power_cables",
-    "cctv_camera",
-    "steel_bollards",
-    "laser_fence",
-    "security_booth",
-    "traffic_backup",
-    "floodlight_tower",
-    "industrial_hvac",
-    "hydraulic_crane",
-    "guard_tower",
-    "radar_dome",
-    "satellite_dish",
-    "drone_turret",
-    "cooling_tower",
-    "blast_doors",
-    "concrete_dome",
-    "dome_hatch",
-    "warning_beacon",
+VISUAL_STYLES = (
+    "colonial_cream",
+    "modern_charcoal",
+    "coastal_sage",
+    "brick_autumn",
+    "craftsman_navy",
+    "desert_stucco",
+    "pastel_mint",
+    "emerald_cabin",
 )
+
+LIGHTING_MOODS = (
+    "crisp_morning",
+    "bright_noon",
+    "golden_afternoon",
+    "warm_sunset",
+)
+
+# 5 genuinely distinct escalation journeys & climax structures so every video
+# does NOT end with the same concrete dome or follow the same doorbell sequence.
+ESCALATION_ARCS: dict[str, dict[str, Any]] = {
+    "concrete_lockdown": {
+        "label": "Suburban Containment Bunker",
+        "description": "escalate from the household fix into sealed armored doors, perimeter warnings, and a giant concrete containment dome over the house",
+        "pool": (
+            "power_cables",
+            "cctv_camera",
+            "steel_bollards",
+            "blast_doors",
+            "warning_beacon",
+            "guard_tower",
+            "floodlight_tower",
+            "concrete_dome",
+            "dome_hatch",
+        ),
+        "shots": (
+            "low_angle_push",
+            "close_up_pan",
+            "porch_reveal",
+            "wide_orbit",
+            "street_checkpoint",
+            "aerial_neighborhood",
+            "dome_climax",
+        ),
+    },
+    "fortress_perimeter": {
+        "label": "Laser Security Fortress",
+        "description": "escalate into paranoid backyard surveillance, steel bollards, glowing red laser fences, autonomous mini-drone turret, and stadium floodlights (NO concrete dome)",
+        "pool": (
+            "cctv_camera",
+            "floodlight_tower",
+            "steel_bollards",
+            "laser_fence",
+            "guard_tower",
+            "drone_turret",
+            "warning_beacon",
+            "power_cables",
+            "blast_doors",
+        ),
+        "shots": (
+            "low_angle_push",
+            "porch_reveal",
+            "night_intruder_porch",
+            "wide_orbit",
+            "street_checkpoint",
+            "top_down_reveal",
+            "dramatic_pullback",
+        ),
+    },
+    "neighborhood_blockade": {
+        "label": "Full Avenue Traffic Blockade",
+        "description": "escalate until the DIY fix spills onto the sidewalk and street, triggering a checkpoint booth, massive backed-up traffic jam, crane crew, and strobe sirens (NO concrete dome)",
+        "pool": (
+            "steel_bollards",
+            "security_booth",
+            "traffic_backup",
+            "warning_beacon",
+            "hydraulic_crane",
+            "floodlight_tower",
+            "cctv_camera",
+            "guard_tower",
+            "power_cables",
+        ),
+        "shots": (
+            "low_angle_push",
+            "porch_reveal",
+            "street_checkpoint",
+            "traffic_jam_aerial",
+            "wide_orbit",
+            "top_down_reveal",
+            "aerial_neighborhood",
+        ),
+    },
+    "orbital_relay": {
+        "label": "Rooftop Radar & Power Grid",
+        "description": "escalate into ridiculous utility overkill: heavy power cables, industrial HVAC chillers, cooling tower steam, rooftop radar array with sweeping green beam, and a giant satellite dish (NO concrete dome)",
+        "pool": (
+            "power_cables",
+            "industrial_hvac",
+            "cooling_tower",
+            "radar_dome",
+            "satellite_dish",
+            "floodlight_tower",
+            "warning_beacon",
+            "drone_turret",
+            "cctv_camera",
+        ),
+        "shots": (
+            "low_angle_push",
+            "close_up_pan",
+            "wire_pan_up",
+            "window_flythrough",
+            "wide_orbit",
+            "aerial_neighborhood",
+            "dramatic_pullback",
+        ),
+    },
+    "mega_compound": {
+        "label": "Industrial Construction Overkill",
+        "description": "escalate from a tiny annoyance into industrial machinery taking over the yard: hydraulic crane, HVAC chiller, cooling tower, armored blast doors, and a final containment drop",
+        "pool": (
+            "power_cables",
+            "industrial_hvac",
+            "hydraulic_crane",
+            "cooling_tower",
+            "security_booth",
+            "blast_doors",
+            "drone_turret",
+            "concrete_dome",
+            "warning_beacon",
+        ),
+        "shots": (
+            "low_angle_push",
+            "porch_reveal",
+            "close_up_pan",
+            "street_checkpoint",
+            "traffic_jam_aerial",
+            "aerial_neighborhood",
+            "dome_climax",
+        ),
+    },
+}
+
+OPENER_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("smoke_alarm", (r"smoke\s+alarm", r"smoke\s+detector", r"carbon\s+monoxide", r"fire\s+alarm", r"low\s+battery", r"\bchirp(?:ing)?\b", r"\bbeep(?:ing)?\b", r"\bdetector\b")),
+    ("mailbox_flag", (r"\bmailbox\b", r"\bmail\b", r"\bpostbox\b", r"junk\s+mail", r"\benvelopes?\b", r"\bletters?\b", r"\bflyers?\b", r"\bcoupons?\b")),
+    ("loose_floorboard", (r"\bfloorboards?\b", r"\bsubfloor\b", r"porch\s+board", r"\bplanks?\b", r"\bstairs?\b", r"\bcreaky\b", r"\bfloor\b", r"\btiles?\b")),
+    ("squeaky_door", (r"\bsqueak(?:y|ing)?\b", r"\bhinges?\b", r"\bcreak(?:ing)?\b", r"front\s+door", r"door\s*knob", r"jammed\s+door", r"\bdraft(?:y)?\b")),
+    ("lawn_sprinkler", (r"\bsprinklers?\b", r"\bhose\b", r"\blawn\b", r"\bgrass\b", r"\bgarden\b", r"\bhoa\b", r"\bmower\b", r"\bweeds?\b", r"\bhedge\b")),
+    ("fridge_unit", (r"\brefrigerators?\b", r"\bfridges?\b", r"\bfreezers?\b", r"ice\s+maker", r"\bmicrowaves?\b", r"\btoasters?\b", r"\boven\b", r"\bappliances?\b")),
+    ("package_box", (r"\bpackages?\b", r"\bparcels?\b", r"\bamazon\b", r"\bdelivery\b", r"porch\s+pirates?", r"stolen\s+box")),
+    ("leaky_tap_pipes", (r"\bfaucets?\b", r"\btaps?\b", r"\bsinks?\b", r"\bdrip(?:ping)?\b", r"\bleak(?:y|ing)?\b", r"\bpipes?\b", r"\bplumbing\b", r"\bshower\b", r"\btoilet\b", r"\bdrain\b")),
+    ("thermostat_wall", (r"\bthermostats?\b", r"\bac\b", r"air\s+condition(?:er|ing)?", r"ceiling\s+fan", r"\bfan\b", r"\bheater\b", r"\bhvac\b", r"\bvents?\b")),
+    ("trash_bin", (r"\btrash\b", r"\bgarbage\b", r"\bbins?\b", r"\braccoons?\b", r"\bsquirrels?\b", r"\brats?\b", r"\bmouse\b", r"\bmice\b", r"\bbugs?\b", r"\bants?\b", r"\bcompost\b")),
+    ("driveway_car", (r"\bcars?\b", r"check\s+engine", r"\bhorn\b", r"\bheadlights?\b", r"\bdriveway\b", r"\bgarage\b", r"\bwindshield\b", r"\btires?\b")),
+    ("doorbell", (r"\bdoorbells?\b", r"\bchimes?\b", r"\bintercoms?\b", r"ding\s+dong", r"ring\s+camera", r"\bknocker\b", r"\bvisitors?\b")),
+)
+
+NON_DOORBELL_OPENERS = tuple(k for k, _ in OPENER_KEYWORDS if k != "doorbell")
+
+
+def detect_opening_prop(topic_data: dict[str, Any], seed_int: int) -> str:
+    """Match topic text with whole-word regex to one of 12 distinct Beat-1 hero props."""
+    haystack = " ".join(
+        str(topic_data.get(k, "") or "")
+        for k in ("topic", "starting_problem", "absurd_escalation")
+    ).lower()
+    for prop_name, patterns in OPENER_KEYWORDS:
+        if any(re.search(pat, haystack) for pat in patterns):
+            return prop_name
+    return NON_DOORBELL_OPENERS[seed_int % len(NON_DOORBELL_OPENERS)]
+
+
+def compute_visual_profile(topic_data: dict[str, Any]) -> dict[str, Any]:
+    """Derive a deterministic, high-contrast per-video visual identity from Sr. No. + topic."""
+    sr_no = str(topic_data.get("sr_no", "") or "").strip()
+    topic = str(topic_data.get("topic", "Everyday Object") or "").strip()
+    digest = hashlib.sha256(f"{sr_no}|{topic.lower()}".encode("utf-8")).digest()
+    seed_int = int.from_bytes(digest[:4], "big")
+    arc_names = tuple(ESCALATION_ARCS.keys())
+    opening_prop = detect_opening_prop(topic_data, seed_int)
+
+    # Guarantee sequential numbered episodes cycle cleanly across EVERY style, mood, arc, mirror & angle.
+    if sr_no.isdigit():
+        n = int(sr_no)
+        style_idx = (n * 3) % len(VISUAL_STYLES)
+        mood_idx = n % len(LIGHTING_MOODS)
+        arc_name = arc_names[(n * 2) % len(arc_names)]
+        camera_mirror = 1 if (n % 2 == 0) else -1
+        camera_variant = n % 3
+    else:
+        style_idx = digest[4] % len(VISUAL_STYLES)
+        mood_idx = digest[5] % len(LIGHTING_MOODS)
+        arc_name = arc_names[digest[6] % len(arc_names)]
+        camera_mirror = 1 if (digest[7] % 2 == 0) else -1
+        camera_variant = digest[8] % 3
+
+    return {
+        "variation_seed": seed_int,
+        "visual_style": VISUAL_STYLES[style_idx],
+        "lighting_mood": LIGHTING_MOODS[mood_idx],
+        "escalation_arc": arc_name,
+        "opening_prop": opening_prop,
+        "camera_mirror": camera_mirror,
+        "camera_variant": camera_variant,
+    }
 
 
 def _strip_json_fences(raw_text: str) -> str:
@@ -127,20 +319,31 @@ def _strip_json_fences(raw_text: str) -> str:
     return text.strip()
 
 
-def _build_prompt(topic_data: dict[str, Any]) -> str:
+def _build_prompt(topic_data: dict[str, Any], profile: dict[str, Any]) -> str:
     topic = topic_data.get("topic", "A squeaky front door")
     problem = topic_data.get("starting_problem", "")
     escalation = topic_data.get("absurd_escalation", "")
     punchline = topic_data.get("ironic_punchline", "")
+    arc_name = profile["escalation_arc"]
+    arc = ESCALATION_ARCS[arc_name]
+    opener_prop = profile["opening_prop"]
+    mood = profile["lighting_mood"]
+    allowed_arc_props = list(dict.fromkeys([opener_prop, *arc["pool"], "power_cables", "cctv_camera", "warning_beacon"]))
 
     return f"""You write viral deadpan 3D over-engineering comedy Shorts for "Normal Things 3D" (@NormalThings3D), inspired by hiddenhome.3d.
-Style: Calm, bone-dry, second-person ("you") matter-of-fact narrator explaining a chain of logical DIY home fixes that spin completely out of control into industrial/military containment.
+Style: Calm, bone-dry, second-person ("you") matter-of-fact narrator explaining a chain of logical DIY home fixes that spin completely out of control.
 
 INPUT TOPIC:
 - Topic / Everyday Object: {topic}
 - Starting Problem: {problem or "(invent a tiny relatable everyday household annoyance about this object)"}
-- Absurd 3D Escalation idea: {escalation or "(escalate step by step: weather/room inconvenience -> wiring -> upstairs fix -> prankster/intruder -> street checkpoint -> traffic backup -> radar/lasers -> concrete dome)"}
-- Ironic Punchline idea: {punchline or "(cut right back inside to the original tiny annoyance triggering anyway, ending with a deadpan 'Congratulations...')"}
+- Absurd 3D Escalation idea: {escalation or f"({arc['description']})"}
+- Ironic Punchline idea: {punchline or "(cut back to the original tiny annoyance triggering anyway, ending with a deadpan 'Congratulations...' looping into Beat 1)"}
+
+THIS EPISODE'S UNIQUE VISUAL DIRECTION (MUST FOLLOW — DO NOT COPY PREVIOUS DOORBELL/DOME VIDEOS):
+- Opening Hero Prop (MUST be in Beat 1 "props"): "{opener_prop}"
+- Escalation Arc: "{arc['label']}" — {arc['description']}
+- Lighting Mood: "{mood}" (keep bright, clear visibility across the entire video)
+- Prioritized Props for THIS episode: {json.dumps(allowed_arc_props)}
 
 NARRATIVE FORMULA (CRITICAL - CAUSE & CONSEQUENCE CHAIN):
 Every single beat MUST flow in a crisp "If you ... / But ... / So ... / Now ..." chain where EACH fix solves one tiny problem while accidentally causing an absurdly bigger consequence in the next beat!
@@ -155,7 +358,7 @@ HARD CONSTRAINTS:
     {{
       "beat_index": 1,
       "narration": "string (8-14 words, punchy deadpan second-person 'you', no emojis/stage directions; Beat 1 MUST start mid-chaos or with an immediate absurd high-stakes consequence!)",
-      "camera_shot": "interior_hallway | interior_closeup | wire_pan_up | window_flythrough | porch_reveal | night_intruder_porch | street_checkpoint | traffic_jam_aerial | aerial_neighborhood | dome_climax",
+      "camera_shot": "interior_hallway | interior_closeup | wire_pan_up | window_flythrough | porch_reveal | night_intruder_porch | street_checkpoint | traffic_jam_aerial | aerial_neighborhood | dome_climax | wide_orbit | low_angle_push | top_down_reveal | close_up_pan | dramatic_pullback",
       "lighting": "day | sunset | night",
       "sfx": "pop | ding_dong | ding | rain | zap | drill | shutter | alarm | heavy_thud",
       "vfx": "none | rain | sound_waves | wire_spark | laser_scan | smoke",
@@ -166,14 +369,13 @@ HARD CONSTRAINTS:
 }}
 2. Beat count MUST be between 10 and 12 beats (prefer 10–11 tight beats).
 3. Total narration word count across all beats MUST be between 105 and 145 words so the finished Short hits the viral 38–48 second retention & replay sweet spot.
-4. Pacing & cinematography arc (SUNNY, CLEAR DAYLIGHT + HOOK + SEAMLESS LOOP):
-   - Beat 1 (0–2s MID-CHAOS HOOK): NEVER open with a mundane setup like "I tried to fix one squeaky floorboard." Start IMMEDIATELY mid-chaos or with an absurd high-stakes consequence (e.g., "Fixing one squeaky floorboard accidentally collapsed your entire house—" or "Never pull up a loose floorboard at 2 AM unless you want a concrete bunker."). Use a dramatic camera angle ("low_angle_push" or "interior_closeup", "day", "pop" or "zap").
-   - Beats 2-3 (Wire & upstairs escalation): Splash/short triggers wiring up the facade toward the open upstairs window ("wire_pan_up" -> "window_flythrough", "upstairs_chime", "sound_waves" vfx).
-   - Beats 4-6 (Cheeky intruder / sunny suburban perimeter escalation): A mischievous kid or neighbor dashes up onto the bright sunny porch ("day" lighting, "night_intruder_porch" or "porch_reveal", "intruder_run" action, "ding_dong" sfx), prompting cameras, steel bollards & laser/perimeter defense ("cctv_camera", "steel_bollards", "laser_fence").
-   - Beats 7-9 (Neighborhood chaos & aerial overkill): Road security booth & backed-up cars down the whole sunny avenue ("street_checkpoint" -> "traffic_jam_aerial", "security_booth", "traffic_backup"), roof radar truss with sweeping green beam, stadium floodlight towers, cooling tower & turbines ("aerial_neighborhood", "radar_dome", "floodlight_tower", "laser_scan" vfx).
-   - Beats 10-11+ (Concrete dome + Ironic Seamless Loop): Clamp the giant concrete containment dome ("concrete_dome", "blast_doors", "dome_hatch", "heavy_thud"), then deliver a quiet ironic callback ending with "Congratulations..." phrased so the last words bridge smoothly right back into Beat 1 when looped ("dome_climax", "day" or warm sunny "sunset", "ding_dong" or "ding").
-5. Keep weather BRIGHT & SUNNY across the entire video: use "day" for Beats 1 through N-2, and ONLY "day" or warm golden sunny "sunset" for the final beats (never dark gloomy "night" fog).
-6. Props MUST be strictly chosen from ONLY this exact catalog (use exact snake_case spellings, introduce NEW props per beat without repeating earlier beats):
+4. Pacing & cinematography arc:
+   - Beat 1 (0–2s MID-CHAOS HOOK): NEVER open with a mundane setup. Start IMMEDIATELY mid-chaos or with an absurd high-stakes consequence referencing "{topic}"! Use "low_angle_push" or "interior_closeup" and put "{opener_prop}" in "props".
+   - Beats 2-4: Rapidly escalate directly from "{topic}" (do NOT invent a doorbell or upstairs chime unless the topic is literally about a doorbell). Vary shots with "close_up_pan", "porch_reveal", "wide_orbit", or "walk" beats.
+   - Beats 5-8: Spill into the yard, driveway, rooftop, or street using props from THIS episode's Escalation Arc ("{arc['label']}").
+   - Beats 9-N: Build to THIS episode's specific climax ({arc['description']}), then deliver a quiet ironic callback ending with "Congratulations..." phrased so the last words bridge smoothly back into Beat 1 when looped.
+5. Keep weather BRIGHT & CLEAR across the entire video: use "day" for Beats 1 through N-2, and "day" or warm sunny "sunset" for the final beats (never gloomy dark "night" fog).
+6. Props MUST be strictly chosen from ONLY this exact catalog (exact snake_case spellings, NEW props per beat without repeating earlier beats):
 {json.dumps(list(SUPPORTED_PROPS))}
 7. Every beat MUST have 1 or 2 props in "props" matching the narration!
 """
@@ -195,7 +397,6 @@ def _format_title(raw_title: str, topic: str) -> str:
         title = f"{title} #Shorts"
     if len(title) <= 70:
         return title
-    # Preserve #Shorts while truncating cleanly under 70 characters.
     base = re.sub(r"\s*#shorts\b", "", title, flags=re.IGNORECASE).strip(" -|:")
     suffix = " #Shorts"
     max_base = 70 - len(suffix)
@@ -205,7 +406,11 @@ def _format_title(raw_title: str, topic: str) -> str:
     return f"{trimmed}{suffix}"[:70]
 
 
-def validate_and_normalize_script(payload: dict[str, Any], topic_data: dict[str, Any]) -> dict[str, Any]:
+def validate_and_normalize_script(
+    payload: dict[str, Any],
+    topic_data: dict[str, Any],
+    profile: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ValueError("Gemini output JSON must be an object.")
 
@@ -213,6 +418,12 @@ def validate_and_normalize_script(payload: dict[str, Any], topic_data: dict[str,
     if not isinstance(raw_beats, list) or not (10 <= len(raw_beats) <= 14):
         count = len(raw_beats) if isinstance(raw_beats, list) else 0
         raise ValueError(f"Expected 10-14 beats, got {count}.")
+
+    profile = profile or compute_visual_profile(topic_data)
+    arc = ESCALATION_ARCS[profile["escalation_arc"]]
+    arc_pool: tuple[str, ...] = tuple(arc["pool"])
+    arc_shots: tuple[str, ...] = tuple(arc["shots"])
+    opener_prop = str(profile["opening_prop"])
 
     topic = str(topic_data.get("topic", "Everyday Object")).strip()
     used_props: set[str] = set()
@@ -230,23 +441,10 @@ def validate_and_normalize_script(payload: dict[str, Any], topic_data: dict[str,
             raise ValueError(f"Beat {idx} narration is empty or too short: {narration!r}")
         total_words += len(narration.split())
 
-        if idx == len(raw_beats):
-            default_shot = "dome_climax"
-        elif idx == 1:
-            default_shot = "low_angle_push"
-        elif idx == 2:
-            default_shot = "wire_pan_up"
-        elif idx == 3:
-            default_shot = "window_flythrough"
-        elif idx <= 5:
-            default_shot = "night_intruder_porch" if idx == 4 else "porch_reveal"
-        elif idx <= 8:
-            default_shot = "street_checkpoint" if idx <= 7 else "traffic_jam_aerial"
-        else:
-            default_shot = "aerial_neighborhood"
+        shot_pos = min(len(arc_shots) - 1, int((idx - 1) * len(arc_shots) / max(1, len(raw_beats))))
+        default_shot = arc_shots[-1] if idx == len(raw_beats) else arc_shots[shot_pos]
         camera_shot = _normalize_enum(beat.get("camera_shot"), ALLOWED_CAMERA_SHOTS, default_shot)
 
-        # Keep bright clear sunny skies throughout the video (optional warm golden-hour sunset only at climax).
         raw_light = _normalize_enum(beat.get("lighting"), ALLOWED_LIGHTING, "day")
         if idx <= max(2, len(raw_beats) - 2):
             lighting = "day"
@@ -258,9 +456,13 @@ def validate_and_normalize_script(payload: dict[str, Any], topic_data: dict[str,
             max_lighting_stage = lighting_order[lighting]
 
         default_sfx = (
-            "ding_dong"
-            if (idx in (1, 3, 4) or idx == len(raw_beats))
-            else ("heavy_thud" if idx >= len(raw_beats) - 2 else ("rain" if idx == 2 else "drill"))
+            "pop"
+            if idx == 1
+            else (
+                "heavy_thud"
+                if idx >= len(raw_beats) - 2
+                else ("zap" if idx % 3 == 0 else ("alarm" if idx % 4 == 0 else "drill"))
+            )
         )
         sfx = _normalize_enum(beat.get("sfx"), ALLOWED_SFX, default_sfx)
         default_vfx = (
@@ -280,7 +482,7 @@ def validate_and_normalize_script(payload: dict[str, Any], topic_data: dict[str,
         default_action = (
             "intruder_run"
             if camera_shot == "night_intruder_porch"
-            else ("look_up" if idx >= len(raw_beats) - 3 else ("react" if idx > 2 else "idle"))
+            else ("look_up" if idx >= len(raw_beats) - 3 else ("react" if idx > 2 else "walk" if idx == 2 else "idle"))
         )
         action = _normalize_enum(beat.get("character_action"), ALLOWED_ACTIONS, default_action)
 
@@ -291,21 +493,28 @@ def validate_and_normalize_script(payload: dict[str, Any], topic_data: dict[str,
             raw_props = []
 
         beat_props: list[str] = []
+        if idx == 1 and opener_prop in SUPPORTED_PROPS:
+            beat_props.append(opener_prop)
+            used_props.add(opener_prop)
+
         for p in raw_props:
             norm_p = str(p).strip().lower().replace(" ", "_").replace("-", "_")
             if norm_p in SUPPORTED_PROPS and norm_p not in used_props and norm_p not in beat_props:
+                # Honor non-dome arcs by avoiding forcing concrete_dome when the arc excludes it.
+                if "concrete_dome" not in arc_pool and norm_p in ("concrete_dome", "dome_hatch") and idx >= len(raw_beats) - 2:
+                    continue
                 beat_props.append(norm_p)
                 used_props.add(norm_p)
             if len(beat_props) >= 2:
                 break
 
         if not beat_props:
-            # Pick next unused prop aligned to current beat index in escalation order.
-            start_pos = min(len(ESCALATION_PROP_ORDER) - 1, int((idx - 1) * len(ESCALATION_PROP_ORDER) / len(raw_beats)))
-            candidates = list(ESCALATION_PROP_ORDER[start_pos:]) + list(ESCALATION_PROP_ORDER[:start_pos])
+            start_pos = min(len(arc_pool) - 1, int((idx - 1) * len(arc_pool) / max(1, len(raw_beats))))
+            candidates = list(arc_pool[start_pos:]) + list(arc_pool[:start_pos])
             picked = next((c for c in candidates if c not in used_props), None)
             if picked is None:
-                picked = ESCALATION_PROP_ORDER[min(idx - 1, len(ESCALATION_PROP_ORDER) - 1)]
+                fallback_all = [p for p in SUPPORTED_PROPS if p not in used_props and ("concrete_dome" in arc_pool or p not in ("concrete_dome", "dome_hatch"))]
+                picked = fallback_all[0] if fallback_all else arc_pool[min(idx - 1, len(arc_pool) - 1)]
             beat_props.append(picked)
             used_props.add(picked)
 
@@ -322,7 +531,6 @@ def validate_and_normalize_script(payload: dict[str, Any], topic_data: dict[str,
             }
         )
 
-    # Keep the ending sunny or warm golden-hour sunny rather than dark murky night.
     if normalized_beats[-1]["lighting"] == "night":
         normalized_beats[-1]["lighting"] = "sunset"
 
@@ -338,7 +546,6 @@ def validate_and_normalize_script(payload: dict[str, Any], topic_data: dict[str,
         raw_tags = []
     cleaned_base = [str(t).strip().lstrip("#") for t in raw_tags if str(t).strip()]
 
-    # Enrich with high-velocity trending Shorts keywords & hashtags (with safe offline fallback)
     use_live_trends = os.getenv("DISABLE_TREND_FETCH", "").strip().lower() != "true"
     trend_meta = trending_tags.select_trending_metadata(
         topic=topic,
@@ -362,12 +569,19 @@ def validate_and_normalize_script(payload: dict[str, Any], topic_data: dict[str,
         "youtube_hashtags": trend_meta["hashtags"],
         "trending_source": trend_meta["source"],
         "total_words": total_words,
+        # Deterministic per-video 3D visual identity consumed by scripts/build_scene.py
+        "variation_seed": profile["variation_seed"],
+        "visual_style": profile["visual_style"],
+        "lighting_mood": profile["lighting_mood"],
+        "escalation_arc": profile["escalation_arc"],
+        "opening_prop": opener_prop,
+        "camera_mirror": profile["camera_mirror"],
+        "camera_variant": profile["camera_variant"],
         "beats": normalized_beats,
     }
 
 
 def _redact_secrets(text: str, api_key: str = "") -> str:
-    """Redact API keys or query credentials from error output on public runners."""
     cleaned = str(text)
     if api_key and len(api_key) >= 6:
         cleaned = cleaned.replace(api_key, "[REDACTED]")
@@ -405,7 +619,6 @@ def _should_fallback_immediately(exc: Exception) -> bool:
 
 
 def _create_genai_client(api_key: str) -> Any:
-    """Create Gemini client with explicit 45s HTTP timeout & single-attempt SDK mode."""
     client_cls = genai.Client
     try:
         params = inspect.signature(client_cls.__init__).parameters
@@ -426,14 +639,13 @@ def _call_model_with_deadline(
     prompt: str,
     deadline_sec: float = GEMINI_ATTEMPT_DEADLINE_SEC,
 ) -> Any:
-    """Execute generate_content bounded by a hard wall-clock deadline so prepare never hangs."""
     def _invoke() -> Any:
         return client.models.generate_content(
             model=model_name,
             contents=prompt,
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
-                temperature=0.8,
+                temperature=0.85,
             ),
         )
 
@@ -458,8 +670,16 @@ def generate_script(
     if not api_key:
         raise RuntimeError("GEMINI_API_KEY environment variable is required.")
 
+    profile = compute_visual_profile(topic_data)
+    print(
+        f"[script] Visual profile: style={profile['visual_style']}, mood={profile['lighting_mood']}, "
+        f"arc={profile['escalation_arc']}, opener={profile['opening_prop']}, "
+        f"cam_mirror={profile['camera_mirror']}, cam_variant={profile['camera_variant']}",
+        flush=True,
+    )
+
     client = _create_genai_client(api_key)
-    prompt = _build_prompt(topic_data)
+    prompt = _build_prompt(topic_data, profile)
     last_error: Exception | None = None
 
     for idx, model_name in enumerate(MODEL_FALLBACK_CHAIN):
@@ -479,7 +699,7 @@ def generate_script(
                 )
                 raw = _strip_json_fences(resp.text or "")
                 parsed = json.loads(raw)
-                validated = validate_and_normalize_script(parsed, topic_data)
+                validated = validate_and_normalize_script(parsed, topic_data, profile=profile)
                 validated["model_used"] = model_name
 
                 os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
