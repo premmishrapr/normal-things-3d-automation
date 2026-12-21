@@ -308,3 +308,15 @@ jobs:
           EXPECTED_CHANNEL_NAME: ${{ vars.EXPECTED_CHANNEL_NAME || 'Normal Things 3D' }}
         run: |
           python orchestrate.py --mode assemble
+
+      - name: Upload final assembled Short artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: final-short-${{ github.run_id }}
+          if-no-files-found: ignore
+          retention-days: 7
+          path: |
+            output/short.mp4
+            output/thumbnail.jpg
+            output/captions.ass

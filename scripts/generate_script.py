@@ -29,8 +29,13 @@ MODEL_FALLBACK_CHAIN = [
     "gemini-3.8-flash",
     "gemini-3.6-flash",
     "gemini-3.5-flash-lite",
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+    "gemini-2.0-flash",
 ]
 MAX_RETRIES_PER_MODEL = 2
+MAX_MODEL_PASSES = 2
+TRANSIENT_PASS_BACKOFF_SEC = 8.0
 GEMINI_HTTP_TIMEOUT_MS = 45_000
 GEMINI_ATTEMPT_DEADLINE_SEC = 55.0
 
@@ -500,6 +505,9 @@ def validate_and_normalize_script(
         for p in raw_props:
             norm_p = str(p).strip().lower().replace(" ", "_").replace("-", "_")
             if norm_p in SUPPORTED_PROPS and norm_p not in used_props and norm_p not in beat_props:
+                # Never leak doorbell-specific props into unrelated topics.
+                if opener_prop != "doorbell" and norm_p in ("doorbell", "drip_shield", "upstairs_chime"):
+                    continue
                 # Honor non-dome arcs by avoiding forcing concrete_dome when the arc excludes it.
                 if "concrete_dome" not in arc_pool and norm_p in ("concrete_dome", "dome_hatch") and idx >= len(raw_beats) - 2:
                     continue
@@ -513,7 +521,13 @@ def validate_and_normalize_script(
             candidates = list(arc_pool[start_pos:]) + list(arc_pool[:start_pos])
             picked = next((c for c in candidates if c not in used_props), None)
             if picked is None:
-                fallback_all = [p for p in SUPPORTED_PROPS if p not in used_props and ("concrete_dome" in arc_pool or p not in ("concrete_dome", "dome_hatch"))]
+                fallback_all = [
+                    p
+                    for p in SUPPORTED_PROPS
+                    if p not in used_props
+                    and ("concrete_dome" in arc_pool or p not in ("concrete_dome", "dome_hatch"))
+                    and (opener_prop == "doorbell" or p not in ("doorbell", "drip_shield", "upstairs_chime"))
+                ]
                 picked = fallback_all[0] if fallback_all else arc_pool[min(idx - 1, len(arc_pool) - 1)]
             beat_props.append(picked)
             used_props.add(picked)
@@ -681,64 +695,84 @@ def generate_script(
     client = _create_genai_client(api_key)
     prompt = _build_prompt(topic_data, profile)
     last_error: Exception | None = None
+    dead_models: set[str] = set()
 
-    for idx, model_name in enumerate(MODEL_FALLBACK_CHAIN):
-        next_model = MODEL_FALLBACK_CHAIN[idx + 1] if idx + 1 < len(MODEL_FALLBACK_CHAIN) else None
-        for attempt in range(1, MAX_RETRIES_PER_MODEL + 1):
-            t_req = time.monotonic()
-            try:
-                print(
-                    f"[script] Calling {model_name} (attempt {attempt}/{MAX_RETRIES_PER_MODEL})...",
-                    flush=True,
-                )
-                resp = _call_model_with_deadline(
-                    client,
-                    model_name,
-                    prompt,
-                    deadline_sec=GEMINI_ATTEMPT_DEADLINE_SEC,
-                )
-                raw = _strip_json_fences(resp.text or "")
-                parsed = json.loads(raw)
-                validated = validate_and_normalize_script(parsed, topic_data, profile=profile)
-                validated["model_used"] = model_name
+    for pass_num in range(1, MAX_MODEL_PASSES + 1):
+        active_chain = [m for m in MODEL_FALLBACK_CHAIN if m not in dead_models]
+        if not active_chain:
+            break
+        saw_transient = False
+        if pass_num > 1:
+            print(
+                f"[script] Transient Gemini overload on pass {pass_num - 1}; waiting {TRANSIENT_PASS_BACKOFF_SEC:.0f}s before retry pass {pass_num}/{MAX_MODEL_PASSES}...",
+                flush=True,
+            )
+            time.sleep(TRANSIENT_PASS_BACKOFF_SEC)
 
-                os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
-                with open(output_path, "w", encoding="utf-8") as f:
-                    json.dump(validated, f, indent=2)
-
-                elapsed = time.monotonic() - t_req
-                print(
-                    f"[script] Generated {len(validated['beats'])} beats "
-                    f"({validated['total_words']} words) using {model_name} in {elapsed:.1f}s. "
-                    f"Title: {validated['youtube_title']}",
-                    flush=True,
-                )
-                return validated
-            except Exception as exc:
-                elapsed = time.monotonic() - t_req
-                safe_exc_msg = _redact_secrets(str(exc), api_key)
-                last_error = RuntimeError(safe_exc_msg)
-                code = getattr(exc, "code", None)
-                if _should_fallback_immediately(exc):
-                    target_msg = f"falling back to '{next_model}'" if next_model else "no fallback models remaining"
+        for idx, model_name in enumerate(active_chain):
+            next_model = active_chain[idx + 1] if idx + 1 < len(active_chain) else None
+            for attempt in range(1, MAX_RETRIES_PER_MODEL + 1):
+                t_req = time.monotonic()
+                try:
                     print(
-                        f"[script] Model '{model_name}' unavailable/quota/timeout error "
-                        f"after {elapsed:.1f}s (code={code}): {safe_exc_msg} -> {target_msg}",
+                        f"[script] Calling {model_name} (pass {pass_num}/{MAX_MODEL_PASSES}, attempt {attempt}/{MAX_RETRIES_PER_MODEL})...",
                         flush=True,
                     )
-                    break
-                print(
-                    f"[script] {model_name} attempt {attempt}/{MAX_RETRIES_PER_MODEL} failed "
-                    f"in {elapsed:.1f}s: {safe_exc_msg}",
-                    flush=True,
-                )
-                if attempt < MAX_RETRIES_PER_MODEL:
-                    time.sleep(1.5 * attempt)
-                elif next_model:
+                    resp = _call_model_with_deadline(
+                        client,
+                        model_name,
+                        prompt,
+                        deadline_sec=GEMINI_ATTEMPT_DEADLINE_SEC,
+                    )
+                    raw = _strip_json_fences(resp.text or "")
+                    parsed = json.loads(raw)
+                    validated = validate_and_normalize_script(parsed, topic_data, profile=profile)
+                    validated["model_used"] = model_name
+
+                    os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
+                    with open(output_path, "w", encoding="utf-8") as f:
+                        json.dump(validated, f, indent=2)
+
+                    elapsed = time.monotonic() - t_req
                     print(
-                        f"[script] Exhausted retries for '{model_name}'; falling back to '{next_model}'.",
+                        f"[script] Generated {len(validated['beats'])} beats "
+                        f"({validated['total_words']} words) using {model_name} in {elapsed:.1f}s. "
+                        f"Title: {validated['youtube_title']}",
                         flush=True,
                     )
+                    return validated
+                except Exception as exc:
+                    elapsed = time.monotonic() - t_req
+                    safe_exc_msg = _redact_secrets(str(exc), api_key)
+                    last_error = RuntimeError(safe_exc_msg)
+                    code = getattr(exc, "code", None)
+                    low_msg = safe_exc_msg.lower()
+                    if code == 404 or "not found" in low_msg or "not_found" in low_msg or "is not supported" in low_msg:
+                        dead_models.add(model_name)
+                    if code in (429, 503, 504) or any(m in low_msg for m in ("503", "504", "429", "overloaded", "unavailable", "quota", "timeout", "timed out")):
+                        saw_transient = True
+                    if _should_fallback_immediately(exc):
+                        target_msg = f"falling back to '{next_model}'" if next_model else "no fallback models remaining in this pass"
+                        print(
+                            f"[script] Model '{model_name}' unavailable/quota/timeout error "
+                            f"after {elapsed:.1f}s (code={code}): {safe_exc_msg} -> {target_msg}",
+                            flush=True,
+                        )
+                        break
+                    print(
+                        f"[script] {model_name} attempt {attempt}/{MAX_RETRIES_PER_MODEL} failed "
+                        f"in {elapsed:.1f}s: {safe_exc_msg}",
+                        flush=True,
+                    )
+                    if attempt < MAX_RETRIES_PER_MODEL:
+                        time.sleep(1.5 * attempt)
+                    elif next_model:
+                        print(
+                            f"[script] Exhausted retries for '{model_name}'; falling back to '{next_model}'.",
+                            flush=True,
+                        )
+        if not saw_transient:
+            break
 
     raise RuntimeError(f"All Gemini models failed to produce a valid script: {last_error}")
 
