@@ -449,9 +449,9 @@ def validate_and_normalize_script(
         raise ValueError("Gemini output JSON must be an object.")
 
     raw_beats = payload.get("beats")
-    if not isinstance(raw_beats, list) or not (10 <= len(raw_beats) <= 14):
+    if not isinstance(raw_beats, list) or not (9 <= len(raw_beats) <= 14):
         count = len(raw_beats) if isinstance(raw_beats, list) else 0
-        raise ValueError(f"Expected 10-14 beats, got {count}.")
+        raise ValueError(f"Expected 9-14 beats, got {count}.")
 
     profile = profile or compute_visual_profile(topic_data)
     arc = ESCALATION_ARCS[profile["escalation_arc"]]

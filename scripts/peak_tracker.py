@@ -13,21 +13,21 @@ import os
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-# Target US-wide baseline peak hours in UTC paired with -35m pre-shifted GitHub cron windows:
-# - Slot 1 (US Midday/Lunch): 17:00 UTC (12:00 PM EST / 9:00 AM PST | 1:00 PM EDT / 10:00 AM PDT) -> cron 25 16 * * *
-# - Slot 2 (US Prime Evening): 00:00 UTC (7:00 PM EST / 4:00 PM PST  | 8:00 PM EDT / 5:00 PM PDT)  -> cron 25 23 * * *
+# Target US-wide peak hours in UTC (12:00 AM - 6:00 AM IST) paired with -30m pre-shifted GitHub crons:
+# - Slot 1: 19:00 UTC (12:30 AM IST / 2:00 PM EST / 11:00 AM PST) -> cron 30 18 * * *
+# - Slot 2: 22:00 UTC (3:30 AM IST / 5:00 PM EST / 2:00 PM PST)  -> cron 30 21 * * *
 SLOT_CONFIG: dict[str, dict[str, Any]] = {
     "slot1_us_midday": {
-        "baseline_utc_hour": 17,
-        "candidate_hours": (16, 17, 18, 19),
-        "current_cron_hour": 16,
-        "current_cron_minute": 25,
+        "baseline_utc_hour": 19,
+        "candidate_hours": (18, 19, 20, 21),
+        "current_cron_hour": 18,
+        "current_cron_minute": 30,
     },
     "slot2_us_evening": {
-        "baseline_utc_hour": 0,
-        "candidate_hours": (22, 23, 0, 1, 2),
-        "current_cron_hour": 23,
-        "current_cron_minute": 25,
+        "baseline_utc_hour": 22,
+        "candidate_hours": (21, 22, 23, 0),
+        "current_cron_hour": 21,
+        "current_cron_minute": 30,
     },
 }
 SLOT_ALIASES: dict[str, str] = {
