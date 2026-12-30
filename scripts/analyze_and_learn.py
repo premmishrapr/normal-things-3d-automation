@@ -254,7 +254,7 @@ def build_youtube_services() -> tuple[Any, Any] | tuple[None, None]:
         client_id=client_id,
         client_secret=client_secret,
     )
-    retry_call(lambda: creds.refresh(Request(timeout=HTTP_TIMEOUT_SEC)), label="YouTube OAuth refresh")
+    retry_call(lambda: creds.refresh(Request()), label="YouTube OAuth refresh")
 
     yt_data = build("youtube", "v3", http=_authorized_http(creds), cache_discovery=False)
     yt_analytics = build("youtubeAnalytics", "v2", http=_authorized_http(creds), cache_discovery=False)
