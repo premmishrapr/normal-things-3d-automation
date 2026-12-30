@@ -39,6 +39,24 @@ SCRIPTS_DIR = os.path.join(REPO_ROOT, "scripts")
 if SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, SCRIPTS_DIR)
 
+
+def _normalize_env_aliases() -> None:
+    """Support both YOUTUBE_*/GOOGLE_SHEET_ID and existing GOOGLE_*/SHORTS_SHEET_ID secret names."""
+    pairs = (
+        ("SHORTS_SHEET_ID", "GOOGLE_SHEET_ID"),
+        ("GOOGLE_CLIENT_ID", "YOUTUBE_CLIENT_ID"),
+        ("GOOGLE_CLIENT_SECRET", "YOUTUBE_CLIENT_SECRET"),
+        ("GOOGLE_REFRESH_TOKEN", "YOUTUBE_REFRESH_TOKEN"),
+    )
+    for primary, alias in pairs:
+        if not os.getenv(primary, "").strip() and os.getenv(alias, "").strip():
+            os.environ[primary] = os.environ[alias].strip()
+        elif not os.getenv(alias, "").strip() and os.getenv(primary, "").strip():
+            os.environ[alias] = os.environ[primary].strip()
+
+
+_normalize_env_aliases()
+
 TOPIC_JSON = os.path.join("data", "topic.json")
 SCRIPT_JSON = os.path.join("data", "script.json")
 TIMING_JSON = os.path.join("data", "vo_timing.json")

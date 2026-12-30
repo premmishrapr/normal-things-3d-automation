@@ -1,0 +1,31 @@
+{
+  "active_rules": [
+    "Hook inside the first 8 words with immediate everyday conflict or an absurd cost—strictly ban 'Did you know', 'Kya aap jaante hain', or slow setup.",
+    "Keep total runtime tight around 28-38 seconds across fast deadpan beats with zero filler transitions.",
+    "Force a 3D prop reveal, camera angle shift, and beat-synced SFX every 2-3 seconds to prevent viewer drop-off.",
+    "Escalate in 3 crisp tiers: tiny household annoyance -> industrial overkill -> full neighborhood/military containment.",
+    "Vary 3D camera shots continuously from close-ups through porch pullbacks to wide aerial dome reveals.",
+    "Keep centered captions ultra-short (1-2 bold words per punch) timed cleanly to spoken emphasis.",
+    "End with a dry deadpan ironic punchline where the minor problem survives or creates a funnier new annoyance.",
+    "Select beat props strictly from the verified SUPPORTED_PROPS 3D procedural catalog."
+  ],
+  "winning_patterns": {
+    "hook_types": [
+      "minor-problem-instant-overreaction",
+      "absurd-dollar-cost-opener",
+      "mid-chaos-escalation-freeze"
+    ],
+    "duration_range": "28-38s",
+    "topic_angles": [
+      "Tiny apartment or kitchen annoyance solved with industrial bunker hardware",
+      "Petty neighbor or driveway friction escalated into perimeter lockdown and radar towers",
+      "Harmless weather, insect, or glare nuisance countered with heavy containment megastructures"
+    ]
+  },
+  "last_updated": "2026-12-30T00:00:00Z",
+  "analyzed_videos_count": 0,
+  "recent_mistakes": [
+    "Slow explanatory openers past 8 words before the first visual escalation trigger early swipe-aways.",
+    "Leaving camera framing or lighting static across consecutive beats lowers perceived 3D scale."
+  ]
+}

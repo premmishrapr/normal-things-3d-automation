@@ -1,0 +1,100 @@
+name: Normal Things 3D - Self-Learn & Topic Replenish
+
+# Required GitHub Actions Secrets (with automatic fallback to existing repo secret names):
+#   - YOUTUBE_CLIENT_ID        (fallback: GOOGLE_CLIENT_ID)
+#   - YOUTUBE_CLIENT_SECRET    (fallback: GOOGLE_CLIENT_SECRET)
+#   - YOUTUBE_REFRESH_TOKEN    (fallback: GOOGLE_REFRESH_TOKEN)  [needs yt-analytics.readonly scope]
+#   - GEMINI_API_KEY
+#   - GOOGLE_SHEET_ID          (fallback: SHORTS_SHEET_ID)
+#   - GOOGLE_SERVICE_ACCOUNT_JSON
+
+on:
+  schedule:
+    # Twice weekly (Mon & Thu 14:00 UTC / 7:30 PM IST / 9:00 AM EST),
+    # staggered 4.5+ hours away from daily-shorts.yml (18:30 & 21:30 UTC).
+    - cron: "0 14 * * 1,4"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run (read & classify only; do not write Sheets or commit learnings.json)"
+        required: false
+        type: boolean
+        default: false
+      mock:
+        description: "Run offline dual-scenario mock check without calling live APIs"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: normal-thing-self-learn
+  cancel-in-progress: false
+
+jobs:
+  self-learn:
+    name: Analyze Shorts, Update Learnings & Replenish Topics
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Verify Python syntax
+        run: |
+          python -m py_compile scripts/analyze_and_learn.py scripts/get_youtube_token.py scripts/generate_script.py orchestrate.py
+
+      - name: Run zero/low-token analytics & topic replenisher
+        env:
+          PYTHONUNBUFFERED: "1"
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'true' || 'false' }}
+          MOCK_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mock && 'true' || 'false' }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_BRAIN_MODELS: ${{ vars.GEMINI_BRAIN_MODELS || '' }}
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID || secrets.GOOGLE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET || secrets.GOOGLE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN || secrets.GOOGLE_REFRESH_TOKEN }}
+          GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID || vars.GOOGLE_SHEET_ID || secrets.SHORTS_SHEET_ID || vars.SHORTS_SHEET_ID }}
+          SHORTS_SHEET_TAB: ${{ vars.SHORTS_SHEET_TAB || secrets.SHORTS_SHEET_TAB || 'Shorts Topics' }}
+          ANALYTICS_SHEET_TAB: ${{ vars.ANALYTICS_SHEET_TAB || 'Analytics' }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          EXPECTED_CHANNEL_NAME: ${{ vars.EXPECTED_CHANNEL_NAME || 'Normal Things 3D' }}
+        run: |
+          if [ -n "$GOOGLE_SHEET_ID" ]; then
+            echo "::add-mask::$GOOGLE_SHEET_ID"
+          fi
+          ARGS=""
+          if [ "$DRY_RUN" = "true" ]; then
+            ARGS="$ARGS --dry-run"
+          fi
+          if [ "$MOCK_MODE" = "true" ]; then
+            ARGS="$ARGS --mock"
+          fi
+          python scripts/analyze_and_learn.py $ARGS
+
+      - name: Commit updated data/learnings.json if changed
+        if: ${{ github.event_name != 'workflow_dispatch' || (!inputs.dry_run && !inputs.mock) }}
+        run: |
+          if git diff --quiet data/learnings.json; then
+            echo "No changes in data/learnings.json."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/learnings.json
+          git commit -m "chore(self-learn): update learnings from latest Shorts metrics"
+          git pull --rebase --autostash origin "${{ github.ref_name }}"
+          git push origin "HEAD:${{ github.ref_name }}"

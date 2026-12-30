@@ -1,9 +1,7 @@
 output/
 audio/
-data/script.json
-data/vo_timing.json
-data/topic.json
-data/chunk_manifest.json
+data/*
+!data/learnings.json
 .env
 __pycache__/
 *.py[cod]

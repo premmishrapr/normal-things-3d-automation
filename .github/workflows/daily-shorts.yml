@@ -76,7 +76,25 @@ jobs:
 
       - name: Verify Python syntax
         run: |
-          python -m py_compile orchestrate.py scripts/sheets_client.py scripts/generate_script.py scripts/generate_voice.py scripts/build_scene.py scripts/assemble_video.py scripts/upload_youtube.py scripts/trending_tags.py scripts/peak_tracker.py skills/blender-story-shorts/scripts/kit.py skills/blender-story-shorts/scripts/rig.py
+          python -m py_compile orchestrate.py scripts/sheets_client.py scripts/generate_script.py scripts/generate_voice.py scripts/build_scene.py scripts/assemble_video.py scripts/upload_youtube.py scripts/trending_tags.py scripts/peak_tracker.py scripts/analyze_and_learn.py scripts/get_youtube_token.py skills/blender-story-shorts/scripts/kit.py skills/blender-story-shorts/scripts/rig.py
+
+      - name: Auto-refill topic queue if pending < 5
+        env:
+          PYTHONUNBUFFERED: "1"
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'true' || 'false' }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID || vars.GOOGLE_SHEET_ID || secrets.SHORTS_SHEET_ID || vars.SHORTS_SHEET_ID }}
+          SHORTS_SHEET_TAB: ${{ vars.SHORTS_SHEET_TAB || secrets.SHORTS_SHEET_TAB || 'Shorts Topics' }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SHEET_ID" ]; then
+            echo "::add-mask::$GOOGLE_SHEET_ID"
+          fi
+          if [ "$DRY_RUN" = "true" ]; then
+            python scripts/analyze_and_learn.py --refill-if-below 5 --dry-run
+          else
+            python scripts/analyze_and_learn.py --refill-if-below 5
+          fi
 
       - name: Prepare topic, script, and voiceover
         id: prep
@@ -87,7 +105,7 @@ jobs:
           TOPIC_OVERRIDE: ${{ inputs.topic_override || '' }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODELS: ${{ vars.GEMINI_MODELS || '' }}
-          SHORTS_SHEET_ID: ${{ secrets.SHORTS_SHEET_ID || vars.SHORTS_SHEET_ID }}
+          SHORTS_SHEET_ID: ${{ secrets.SHORTS_SHEET_ID || vars.SHORTS_SHEET_ID || secrets.GOOGLE_SHEET_ID || vars.GOOGLE_SHEET_ID }}
           SHORTS_SHEET_TAB: ${{ vars.SHORTS_SHEET_TAB || secrets.SHORTS_SHEET_TAB || 'Shorts Topics' }}
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
         run: |

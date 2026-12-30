@@ -353,7 +353,52 @@ def _strip_json_fences(raw_text: str) -> str:
     return text.strip()
 
 
+def _load_learnings_prompt_block() -> str:
+    """Load self-learned rules and mistakes from data/learnings.json safely."""
+    learnings_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "data",
+        "learnings.json",
+    )
+    if not os.path.isfile(learnings_path):
+        return ""
+    try:
+        with open(learnings_path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except Exception:
+        return ""
+    if not isinstance(data, dict):
+        return ""
+
+    rules = [str(r).strip() for r in (data.get("active_rules") or []) if str(r).strip()][:12]
+    mistakes = [str(m).strip() for m in (data.get("recent_mistakes") or []) if str(m).strip()][:5]
+    patterns = data.get("winning_patterns") or {}
+    angles = [str(a).strip() for a in (patterns.get("topic_angles") or []) if str(a).strip()][:3]
+    duration_range = str(patterns.get("duration_range") or "28-38s").strip()
+
+    if not (rules or mistakes or angles):
+        return ""
+
+    lines = [
+        "\nSELF-LEARNING PERFORMANCE MEMORY (from data/learnings.json — MANDATORY):",
+        f"- Target duration range: {duration_range}.",
+    ]
+    if rules:
+        lines.append("- Active rules to APPLY:")
+        lines.extend(f"  * {r}" for r in rules)
+    if mistakes:
+        lines.append("- Past mistakes to STRICTLY AVOID:")
+        lines.extend(f"  * {m}" for m in mistakes)
+    if angles:
+        lines.append("- Proven high-retention angles: " + "; ".join(angles))
+    return "\n".join(lines) + "\n"
+
+
 def _build_prompt(topic_data: dict[str, Any], profile: dict[str, Any]) -> str:
+    return _build_base_prompt(topic_data, profile) + _load_learnings_prompt_block()
+
+
+def _build_base_prompt(topic_data: dict[str, Any], profile: dict[str, Any]) -> str:
     topic = topic_data.get("topic", "A squeaky front door")
     problem = topic_data.get("starting_problem", "")
     escalation = topic_data.get("absurd_escalation", "")
@@ -401,8 +446,8 @@ HARD CONSTRAINTS:
     }}
   ]
 }}
-2. Beat count MUST be between 10 and 12 beats (prefer 10–11 tight beats).
-3. Total narration word count across all beats MUST be between 105 and 145 words so the finished Short hits the viral 38–48 second retention & replay sweet spot.
+2. Beat count MUST be between 9 and 12 beats (prefer 9–11 crisp 2.5–3.5s beats with mandatory visual, camera zoom, SFX, and caption shifts every 2–3s).
+3. Total narration word count across all beats MUST be between 92 and 118 words so the finished Short hits the viral 28–38 second fast deadpan retention & loop sweet spot (hook in the first 8 words; strictly BAN 'Did you know...', 'Kya aap jaante hain...', or slow intros).
 4. Pacing & cinematography arc:
    - Beat 1 (0–2s MID-CHAOS HOOK): NEVER open with a mundane setup. Start IMMEDIATELY mid-chaos or with an absurd high-stakes consequence referencing "{topic}"! Use "low_angle_push" or "interior_closeup" and put "{opener_prop}" in "props".
    - Beats 2-4: Rapidly escalate directly from "{topic}" (do NOT invent a doorbell or upstairs chime unless the topic is literally about a doorbell). Vary shots with "close_up_pan", "porch_reveal", "wide_orbit", or "walk" beats.
